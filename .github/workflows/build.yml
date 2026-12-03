@@ -25,6 +25,33 @@ jobs:
         with:
           name: e2e-failures
           path: build/e2e/
+      # Not a gate: OpenCppCoverage runs everything under a debugger, which changes the crash path.
+      - name: Coverage
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Remove-Item Env:GITHUB_STEP_SUMMARY # the gating run above already wrote the results table
+          $root = (Get-Location).Path
+          & "$env:ProgramFiles\OpenCppCoverage\OpenCppCoverage.exe" --quiet --cover_children `
+            --sources $root --excluded_sources "$root\tests" --excluded_sources "$root\lib_source" `
+            --export_type cobertura:build/coverage.xml --export_type html:build/coverage `
+            -- pixi run python tests/run_e2e.py build/stage/EEex/loader build/test
+      - name: Coverage summary
+        if: hashFiles('build/coverage.xml') != ''
+        continue-on-error: true
+        shell: python
+        run: |
+          import os, xml.etree.ElementTree as ET
+          rows = [f"| {p.get('name')} | {float(p.get('line-rate')) * 100:.1f}% |" for p in ET.parse("build/coverage.xml").iter("package")]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("### Line coverage (not a gate)\n\n| Module | Lines |\n|---|---|\n" + "\n".join(rows) + "\n")
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('build/coverage.xml') != ''
+        with:
+          name: coverage
+          path: |
+            build/coverage/
+            build/coverage.xml
       - name: App-local MSVC runtime for test-wine
         shell: pwsh
         run: |
@@ -43,3 +70,26 @@ jobs:
             build/stage/EEex/loader/
             build/test/*.exe
             build/test/*.dll
+
+  # The same suite under Wine, against the windows job's binaries: what `pixi run test-wine` does locally.
+  wine:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: InfinityLoader-windows-x64-test
+          path: build/wintest
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfreetype6 libfontconfig1 libgnutls30t64
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run test-wine
+        env:
+          IL_WINTEST_DIR: build/wintest
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failures-wine
+          path: build/e2e/

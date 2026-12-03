@@ -5,6 +5,7 @@
    Same zlib 1.3.1 tarball as the Linux build (CMakeLists.txt).
 2. The legacy D3DX9 headers, at the DirectX SDK (June 2010) path the vcxproj files include, from Microsoft's
    Microsoft.DXSDK.D3DX NuGet package (headers only; nothing links D3DX).
+3. OpenCppCoverage, for the CI coverage step (installs to %ProgramFiles%/OpenCppCoverage).
 """
 import hashlib
 import io
@@ -26,6 +27,8 @@ LIB_DIR = Path(__file__).resolve().parent.parent / "lib" / "x64"
 
 D3DX_URL = "https://www.nuget.org/api/v2/package/Microsoft.DXSDK.D3DX/9.29.952.8"
 D3DX_SHA256 = "ead0906ae8a26c18a7525da7490127a2110f7c58f18293738283e30e97c6ea4b"
+OCC_URL = "https://github.com/OpenCppCoverage/OpenCppCoverage/releases/download/release-0.9.9.0/OpenCppCoverageSetup-x64-0.9.9.0.exe"
+OCC_SHA256 = "2295a733da39412c61e4f478677519dd0bb1893d88313ce56b468c9e50517888"
 DXSDK_INCLUDE = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft DirectX SDK (June 2010)" / "Include"
 
 
@@ -59,7 +62,14 @@ def install_d3dx_headers() -> None:
     print(f"installed D3DX headers into {DXSDK_INCLUDE}")
 
 
+def install_opencppcoverage(tmp: Path) -> None:
+    setup = tmp / "OpenCppCoverageSetup.exe"
+    setup.write_bytes(download(OCC_URL, OCC_SHA256))
+    subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)  # Inno Setup
+
+
 if __name__ == "__main__":  # tests/build_targets.py imports download()
     with tempfile.TemporaryDirectory() as tmp:
         rebuild_zlib(Path(tmp))
+        install_opencppcoverage(Path(tmp))
     install_d3dx_headers()
