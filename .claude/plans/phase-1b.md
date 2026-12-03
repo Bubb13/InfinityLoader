@@ -17,6 +17,8 @@ Parent: [master-plan.md](master-plan.md), section "Phase 1b". This file replaces
   - **No legacy DirectX SDK on the runner.** The same script installs the D3DX9 headers from Microsoft's `Microsoft.DXSDK.D3DX` NuGet (sha256-pinned) at the exact June 2010 path the vcxproj files include. Only headers are needed: nothing links `d3dx9.lib`.
 - **Local dry run** (Deck, Wine 11.23): PASS, with the EEex-installed Windows loader (`/mnt/modbox/games/bgee/game/eeex/loader`, which ships `luajit/lua51.dll`) plus a scratch MinGW build of the target. A bad pattern fails. A changed exe mtime together with a broken pattern fails.
 
+- **Gate passed** at 684b82c: CI run 47146515760 is green (`pixi run test` prints PASS natively), and `pixi run test-wine` passes against that run's artifact.
+
 ## Goal
 One end-to-end smoke test that drives the real path: loader → suspended target → DLL injection → pattern scan → LuaProvider → Lua script.
 - It must pass on **untouched source**. The 1b commit changes no file under any project's `source/`/`headers/` dir. If the test needs a source change to pass, stop: that is a finding for the user, not a fix.

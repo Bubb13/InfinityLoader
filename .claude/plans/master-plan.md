@@ -68,7 +68,7 @@ What this changes in the plan:
 - Add `scripts/check_linux_deps.sh`. It fails if `readelf -d` lists any NEEDED outside that allowlist, or any RPATH/RUNPATH not starting with `$ORIGIN`. CI uses it; the CTest `check_deps_rejects_foreign` checks that it rejects.
 - README: a short "Building" section covering `pixi run build`/`test`/`package` and the `GAME_DIR` variable for `run`.
 
-## Phase 1b: Windows regression baseline (before any Linux edit) — implemented, waiting on the first green CI run + `test-wine`
+## Phase 1b: Windows regression baseline (before any Linux edit) ✅
 **Detailed plan: [phase-1b.md](phase-1b.md). Where it disagrees with this sketch, phase-1b.md wins.** It changes the script to `EEex_Main.lua` (EXTERNAL mode), puts `Hardcoded_malloc/free` in the INI, drops the `wintest` env, and moves the Linux e2e run to Phase 3.
 The repo has no tests today. Add one end-to-end smoke test that runs on both platforms and passes on unmodified `master` first.
 - `tests/il_target.c` is a tiny program with a marker in `.text` (magic bytes, then `&malloc` and `&free`). It writes those three addresses to `target.txt` and exits.
