@@ -91,7 +91,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 - The Windows CI job builds `il_target.exe` with `cl` and runs `pixi run test` natively. That makes this the regression gate for every later phase; `test-wine` is the local check.
 - **Order:** land this phase (pixi + Windows CI + Windows e2e) before Phase 2, so the baseline is green on untouched Windows code.
 
-## Phase 1c: Behavioural test suite (the baseline the port is compared against)
+## Phase 1c: Behavioural test suite (the baseline the port is compared against) ✅
 1b proves that one happy path works (EXTERNAL mode, one pattern, the cache). 1c widens that into a suite covering the loader's observable behaviour. The suite runs green on **untouched Windows code**, natively in CI and under Wine on Linux in CI. Phase 3 then runs **the same suite** on native Linux: "the port works" means "the same scenarios pass", minus a short, written list of Windows-only exclusions.
 **Detailed plan: [phase-1c.md](phase-1c.md). Where it disagrees with this sketch, phase-1c.md wins.** It replaces `provider`/`expect` with `stage_dirs`/`until`/`xfail`, merges `il_target_crash` into `il_target` (`CommandLineArgs=crash`), folds `gen_lua52_db.py` into `run_e2e.py`, runs the missing-exe scenario under Wine too, and adds white-box unit tests (`tests/unit/`, which `#include` the `.cpp` under test, so there's still no source edit) plus a non-gating OpenCppCoverage measurement.
 
@@ -187,7 +187,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 | Lua providers | `LuaProvider52/.../lua_provider.cpp:47-90`, `LuaJITProvider/.../lua_provider.cpp` | Covered by the shims. Check `lua_implementation_x64.h` struct copies against the Linux Lua 5.2 build (`errorJmp` is a `jmp_buf` wrapper). |
 
 **Self-checks (CTest, run in CI):**
-1. The 1c unit tests (`tests/unit/`), including the INI golden table (`ini_cases.txt`) that the portable reader must match, and a SysV expectation next to the Win64 bytes in `assembly_writer_test`.
+1. The 1c unit tests (`tests/unit/`), including the INI golden table (`tests/unit/ini_test.cpp`) that the portable reader must match, and a SysV expectation next to the Win64 bytes in `assembly_writer_test`.
 2. **The Phase 1c suite, run natively on Linux.** The scenarios are the same, with GCC builds of the targets (`.text` marker via GAS) and `libluajit-5.1.so.2`. Phase 3 adds:
    - a `Symbol=` scenario;
    - checks that the `internal`/`replace-internal` hooks go through the AssemblyWriter SysV path.
@@ -245,7 +245,7 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
   - `scripts/check_linux_deps.sh`
   - `scripts/generate_linux_db.py`
   - `tests/il_target.c`, `tests/fixture/`, `tests/run_e2e.py`, CTest
-  - Phase 1c: `tests/scenarios/<name>/`, `tests/il_target_lua52.c` + its `ml64` patch site, `tests/il_target_crash.c`, `tests/gen_lua52_db.py`. Workflow job `wine`.
+  - Phase 1c: `tests/scenarios/<name>/`, `tests/il_target_lua52.c` + its `ml64` patch site (`tests/il_patch_site.asm`), `tests/build_targets.py`, `tests/unit/`. Workflow job `wine`. As built: no `il_target_crash.c` (`il_target crash`) and no `gen_lua52_db.py` (in `run_e2e.py`).
   - `EEex-Core-Shared-Files/source/profiler_assembly.S`
   - `.github/workflows/build.yml`
   - `*_generated_linux/` dirs

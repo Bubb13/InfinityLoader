@@ -250,3 +250,54 @@ A failing unit test on untouched code is an `xfail` with a note, the same rule a
 
 ## Not covered (deliberately)
 `LuaGlobalsPrefix`/`ExtenderName` overrides, `TargetSpawnsConsole`/`KeepConsoleAttached`/console behaviour (a Windows-only exclusion in Phase 3), `Print`/`PrintErr` output (log-only), `MessageBoxInternal`, `RtlAddFunctionTable`, `Hardcoded_WinMainPatchLocation`, EEex.dll itself (needs the game, Phase 4). Unit tests for code that only exists after the port (the `.symtab` resolver, the base-relative cache): Phase 3. A coverage threshold: decided once the baseline number exists.
+
+## As built
+Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi run test-wine` on the Deck.
+
+| Row | Windows | Wine |
+|---|---|---|
+| `unit/assembly_writer` | PASS (16) | PASS |
+| `unit/ini` | PASS (26) | XFAIL: `get_long` |
+| `unit/ini_util` | XFAIL: `op_write_bytes_bad_hex_fails` | XFAIL: same |
+| `api-bits`, `api-jit`, `api-lua`, `api-memory`, `api-modules`, `api-patterns` | PASS | PASS |
+| `bindings`, `internal`, `replace-internal` | PASS | PASS |
+| `cache-mtime`, `cmdline-logfile`, `crash`, `exe-switch`, `exe-switch-global`, `external`, `extra-dbs` | PASS | PASS |
+| `pattern-list`, `pattern-ops`, `pattern-values`, `scripts-override`, `zip-support` | PASS | PASS |
+| `fail-missing-exe` | PASS | PASS |
+| `fail-luapatchmode`, `fail-pattern`, `fail-scriptfolder` | PASS | SKIP: the DLL's log lines never reach `il.log` under Wine |
+
+**xfails** (`tests/unit/xfail.toml`):
+- `ini_util/op_write_bytes_bad_hex_fails` (all envs): `WRITE BYTES` with bad hex logs the error but `handlePatternOperations` returns success (`return true` without `result = false`).
+- `ini/get_long` (Wine): Wine truncates a profile value longer than the 1024-char buffer without setting `ERROR_MORE_DATA`. `GetINIStr` only retries when `ProtonCompatibility` is set (`infinity_loader_common.cpp:632`). Phase 3's reader must return the whole value.
+
+**Suspected bugs that did not show:**
+- `pattern-list` gets 3 hits, not 4. The LIST rescan's over-read (`findByteList(curAddress, sectionSize, …)`) is real, but it can't reach the `.rdata` copy. `ini_util_test` records the over-read: `find_straddling_end_matches_past_section`.
+
+**Differences from the plan above:**
+- The INI golden table is in `tests/unit/ini_test.cpp`, not a separate `ini_cases.txt`, and it skips duplicate sections and `;` lines (behaviour not pinned down). An empty value reads as unset, the same as a missing key.
+- `ini_test` must call `CreateMappedMemory` first: `GetINIStr` reads the Proton flag from it.
+- `unit.h` prints with `fputs`, because `infinity_loader_common_types.h` `#define`s `printf`/`fprintf` away.
+- `api-modules` looks up `lua_gettop` in the Lua library: the providers export C++-mangled names only.
+- `api-jit`: `JITAtInternal`'s check function returns `nil` to keep the address. Returning one re-relocates and loops.
+- `fail-missing-exe` has no `allow_log`: its line goes to stdout before `LogFile` takes over.
+- The CI `wine` job needs no display or extra host libs beyond `libfreetype6 libfontconfig1 libgnutls30t64`.
+
+**Gate bites** (step 8, local throwaway edits under Wine):
+- a broken Lua assertion gives FAIL;
+- an xfail on a passing scenario gives XPASS and exit 1;
+- an `until` that never holds gives a timeout FAIL;
+- an `[!]` line outside `allow_log` fails `judge()` (checked directly, because DLL log lines don't reach `il.log` under Wine);
+- a failing unit check gives FAIL (seen for real: `unit/ini` on Windows in run 47226609828, `get_long` under Wine before its xfail).
+
+**Coverage** (OpenCppCoverage, line rate; not a gate). CI run 47230055756, merged over the unit tests and every scenario.
+
+| Module | Lines |
+|---|---|
+| InfinityLoader.exe | 65.1% (136/209) |
+| InfinityLoaderCommon.dll | 82.1% (664/809) |
+| InfinityLoaderDLL.dll (without asmjit/asmtk) | 74.9% (1074/1433) |
+| InfinityLoaderUtil.dll (crash handler) | 7.4% (5/68) |
+| LuaProvider.dll (one row for both providers: same file name) | 64.8% (158/244) |
+| LuaBindingsCore.dll, LuaBindings.dll | 0%: not explained yet; `bindings` passes in the gating run |
+
+The low InfinityLoaderUtil number is expected: under a debugger the crash path changes (`exceptionFilter`), which is why coverage doesn't gate.
