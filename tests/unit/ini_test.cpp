@@ -37,6 +37,13 @@ static String str(const TCHAR* section, const TCHAR* key, bool* filledOut = null
 }
 
 static void all() {
+	// GetINIStr reads the Proton flag from the mapped memory, which the loader creates before any INI read.
+	HANDLE mappedMemoryHandle;
+	SharedStateMappedMemory mappedMemory;
+	if (CreateMappedMemory(mappedMemoryHandle, mappedMemory)) {
+		CHECK("create_mapped_memory", false);
+		return;
+	}
 	std::ofstream(std::filesystem::path(path()), std::ios::binary) << FIXTURE;
 
 	CHECK("plain", str(TEXT("General"), TEXT("Plain")) == TEXT("value"));
