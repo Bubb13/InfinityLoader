@@ -110,3 +110,10 @@ Infinity Loader is utilized by [EEex](https://github.com/Bubb13/EEex) since [ver
    ```
 
    This builds the LuaJIT runtime using the initialized x64 MSVC toolchain. The generated `lua51.dll` is needed if you want to exercise the LuaJIT-based provider.
+
+## Building
+
+Builds run through [pixi](https://pixi.sh), which provides the toolchain:
+
+- **Linux** (native port, work in progress): `pixi run build`, `pixi run test`, `pixi run check-deps`, `pixi run package`. The staged files land in `build/stage/EEex/loader/` and the archive in `dist/`. Every binary needs only glibc and `libgcc_s`; `check-deps` enforces this.
+- **Windows**: from a Visual Studio developer prompt, `pixi run package` builds `Deploy/Deploy.vcxproj` into `build/stage/` and zips it into `dist/`. Building from `InfinityLoader.sln` in Visual Studio still works as before.

@@ -372,3 +372,8 @@ FodyWeavers.xsd
 
 !/lib/Win32
 !/lib/*/*.pdb
+
+# pixi / CMake
+.pixi/
+/build/
+/dist/

@@ -1,0 +1,30 @@
+[workspace]
+name = "InfinityLoader"
+channels = ["conda-forge"]
+platforms = ["linux-64", "win-64"]
+
+[dependencies]
+python = "3.12.*"
+gh = "*"
+
+[target.linux-64.dependencies]
+cmake = ">=3.28"
+ninja = "*"
+make = "*"
+patchelf = "*"
+gxx_linux-64 = "14.*"
+sysroot_linux-64 = "2.28.*"
+
+[target.linux-64.tasks]
+configure = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"
+build = { cmd = "cmake --build build", depends-on = ["configure"] }
+test = { cmd = "ctest --test-dir build --output-on-failure", depends-on = ["build"] }
+stage = { cmd = "rm -rf build/stage && cmake --install build --prefix build/stage", depends-on = ["build"] }
+check-deps = { cmd = "bash scripts/check_linux_deps.sh build/stage", depends-on = ["stage"] }
+package = { cmd = "mkdir -p dist && tar -C build/stage -czf dist/InfinityLoader-linux-x64.tar.gz EEex", depends-on = ["check-deps"] }
+
+# Needs a VS developer shell (msbuild on PATH). COPY_TO_GAME.ps1 doesn't create folders, so `stage` does.
+[target.win-64.tasks]
+stage = "rm -rf build/stage && mkdir -p build/stage/EEex/loader/Lua52 build/stage/EEex/loader/LuaJIT build/stage/EEex/loader/v2.6.6.0 build/stage/EEex/loader/v2.7.3.0 build/stage/pdb/Lua52 build/stage/pdb/LuaJIT build/stage/pdb/v2.6.6.0 build/stage/pdb/v2.7.3.0"
+build = { cmd = "msbuild Deploy/Deploy.vcxproj -m -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=$PIXI_PROJECT_ROOT/", env = { DEPLOY_DIRECTORY = "$PIXI_PROJECT_ROOT/build/stage" }, depends-on = ["stage"] }
+package = { cmd = "mkdir -p dist && python -m zipfile -c dist/InfinityLoader-windows-x64.zip build/stage/EEex && python -m zipfile -c dist/InfinityLoader-windows-x64-pdb.zip build/stage/pdb", depends-on = ["build"] }

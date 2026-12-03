@@ -1,0 +1,200 @@
+# Plan: native Linux InfinityLoader + EEex stack, and a CI release workflow
+
+## Context
+InfinityLoader only works on Windows. It starts the Windows game `.exe` suspended and injects code that calls `LoadLibrary`. EEex and LuaBindings are generated from an IDA export of the MSVC-compiled `Baldur.exe`. We want two things:
+- **(a)** A native Linux build of the full stack (loader, core, Lua providers, LuaBindings, EEex) that runs against the native Linux game ELF.
+- **(b)** A GitHub workflow that publishes a Windows x64 archive and a Linux archive. The Linux archive must not depend on any system library beyond the glibc the game already loads.
+
+Decisions already made with the user: full EEex stack on native Linux; Windows CI builds x64 only.
+
+Ground rules (CLAUDE.md): the Windows build keeps its vcxproj and its behaviour. Linux code goes into `#ifdef _WIN32 / #else` branches inside the existing files. Files are not moved. There is no Windows→CMake migration.
+
+## Step 0: Persist this plan ✅
+- This file (`.claude/plans/master-plan.md`) is the canonical copy; `CLAUDE.md` links to it. Tick off phases here as they land.
+- A project memory points at it.
+
+## Phase 0: Feasibility ✅ (done in planning, read-only)
+Binaries checked: `/mnt/modbox/games/bgee/game/baldursgate`, `/mnt/modbox/games/bg2ee/game/baldursgateii`, `…/icewind dale enhanced edition/icewinddale`.
+- **Engine version.** All three are engine **v2.7.x**: EEex's installer picked `v2.7.3.0`. Their section layout is identical, but each has a different BuildID. → On Linux, target **v2.7.3.0 only**. The v2.6.6.0 and PSTEE projects stay Windows-only.
+- **Binary format.** x86-64 PIE (ASLR), built with GCC 13.3 on Ubuntu 24.04, needs glibc 2.38.
+  - NEEDED: libopenal, libGL, libexpat, libstdc++, libm, libgcc_s, libc.
+  - **SDL2 and Lua 5.2 are linked statically.**
+- **Symbols.** The binaries are **not stripped**: 31,133 `.symtab` symbols, 19k of them mangled C++, but no DWARF.
+  - Present: every `lua_*`/`luaL_*` function (138), `SDL_*` (571), `g_pBaldurChitin`, `CGameSprite::MakeLocal()`, and so on.
+  - Only 470 symbols are in `.dynsym`, so `dlsym` can't see them. They have to be read from `.symtab`.
+- **Existing db.** The installed Windows `infinityloader.db` has 848 sections: 85 `Hardcoded_*` and 763 others.
+  - 351 of the 763 match an ELF symbol by plain name.
+  - The rest are overloads written with parameter lists, which are fixable by matching demangled names with parameters, plus `Data-*`/`RetPtr` hook-site entries. Those hook sites stay byte patterns in the EEex repo.
+
+What this changes in the plan:
+- **Runtime symbol lookup instead of a generated db.** Pattern sections get a new key, `Symbol=<demangled name>`. The DLL parses `.symtab` of `/proc/self/exe` once and resolves `base + st_value`. That handles all three binaries, and future patches, with no per-binary addresses. `scripts/generate_linux_db.py` shrinks to emitting `Symbol=` entries for every name that matches.
+- **Struct layouts come from the existing IDA header.** The Linux engine is the same source compiled by GCC, so compiling `Baldur-v2.7.3.0.h` with GCC gives Itanium layouts automatically, including `long` = 8 bytes. Only these need explicit fixes:
+  - vtable slot order (Itanium),
+  - MSVC `std::` containers → libstdc++,
+  - `wchar_t`,
+  - `packing.txt`.
+  Offsets are checked against disassembly of accessors (Phase 4). A from-scratch Ghidra export is the fallback only.
+
+## Phase 1a: Build system (pixi + CMake) ✅
+- **`pixi.toml`** at the repo root, with platforms `linux-64` and `win-64`. Commit `pixi.lock`. Add `.pixi/` to `.gitignore`.
+- **Dependencies:**
+  - Shared: `python 3.12.*` (the generator needs ≥ 3.12), `gh`.
+  - `linux-64` only: `cmake`, `ninja`, `make`, `patchelf`, `gxx_linux-64 14.*`, `sysroot_linux-64 2.28.*`. No `binutils`: the gcc package brings `$READELF`.
+  - **Why a glibc 2.28 sysroot:** the binaries then run on any distro or Steam Runtime from 2018 onward. The game itself needs glibc 2.38, so 2.28 is far below that floor.
+  - The conda toolchain's own `libstdcxx` is linked statically (see "No system dependencies" below). Its gcc `specs` file hard-codes `-rpath $PREFIX/lib` for every non-static link, so CMake runs `patchelf --set-rpath '$ORIGIN'` on every ELF it builds. `check-deps` enforces that.
+- **Tasks:**
+  - `build`: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build`. On win-64 the same task name runs `msbuild Deploy/Deploy.vcxproj …`, so the Windows build keeps its vcxproj.
+  - `test`: `ctest --test-dir build --output-on-failure` (Linux).
+  - `check-deps`: `scripts/check_linux_deps.sh build/stage`.
+  - `package`: `cmake --install build --prefix build/stage`, then tar it on Linux; deploy-stage, then zip it on Windows.
+  - `gen-bindings`: the `.sh` generator wrappers from Phase 4.
+  - `gen-linux-db`: `python scripts/generate_linux_db.py "$GAME_EXE" "$WIN_DB"`.
+  - `run`: `build/stage/InfinityLoader` with `cwd=$GAME_DIR`.
+  - `publish`: `gh release create "$TAG" dist/*`.
+  - `run`, `gen-bindings`, `gen-linux-db` and `publish` are added by the phase that first needs them (3/4/5), not in 1a.
+  - The win-64 tasks don't build LuaJIT: Deploy never ships `lua51.dll`. Phase 1b's e2e test decides whether it's needed.
+  - Each task lists its prerequisites in `depends-on` (for example, `package` depends on `build`).
+- Add a root `CMakeLists.txt` (Linux only). It has one target per existing project, with sources from `file(GLOB_RECURSE)` over each project's `source/` dir. Include paths and defines (`ASMJIT_STATIC;ASMTK_STATIC`, no `UNICODE`) mirror the vcxproj. Output names follow the Windows ones: `InfinityLoader`, `libInfinityLoaderDLL.so`, `libLuaProvider.so`, and so on.
+- Porting switch: all targets are declared in 1a; the `IL_UNPORTED` list at the top of `CMakeLists.txt` keeps them out of `all`. Phases 2–4 remove names as targets compile, and finally delete the list and the `OPTIONAL` install keyword.
+- LuaJIT: `add_custom_command` copies `LuaJIT/` into `build/` (its make builds in-tree), runs `make libluajit.so` there and ships `libluajit-5.1.so.2`. LuaJITProvider dlopens it through the existing `[General] LuaLibrary` key.
+- minizip/zlib: `lib/x64/*.lib` are Windows-only. On Linux, build zlib 1.3.1 and its `contrib/minizip` (`unzip.c`, `ioapi.c`) from one `FetchContent` tarball (pinned sha256) as static PIC libraries; InfinityLoaderDLL uses the fetched headers on Linux. Don't take them from conda: conda-forge ships them as shared libraries, and its `minizip` is minizip-ng, which has a different API.
+- **No system dependencies:**
+  - ~~The loader exe is linked `-static`.~~ Amended in 1a: the loader calls `DumpCrashInfo` in InfinityLoaderUtil, which links the runtime-swappable LuaProvider, so it links dynamically like every module (RUNPATH `$ORIGIN`; EEex installs flat into the game dir).
+  - Every module is linked with `-static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-z,defs -fvisibility=hidden`, so that the libstdc++ in our modules never interposes on the game's.
+  - Amended in 1a: no `-static-libgcc`. The game already NEEDs `libgcc_s.so.1`, and one shared unwinder for all modules and LuaJIT avoids exceptions crossing several unwinder copies.
+  - Allowed NEEDED: glibc (`libc`, `libm`, `libdl`, `libpthread`, `librt`, `ld-linux-x86-64`), `libgcc_s`, and libraries shipped in the stage. Allowed RPATH/RUNPATH: entries starting with `$ORIGIN`.
+  - The glibc baseline and the compiler come from pixi (above). GCC ≥ 13 is needed for `std::format`; pixi pins 14.
+  - Risk to check in Phase 3's e2e test: C++ exceptions or RTTI crossing our own `.so` boundaries, since each module has its own static libstdc++. If that breaks, fall back to linking Common + Util + DLL + LuaBindingsCore + provider into a single `.so`.
+- Add `scripts/check_linux_deps.sh`. It fails if `readelf -d` lists any NEEDED outside that allowlist, or any RPATH/RUNPATH not starting with `$ORIGIN`. CI uses it; the CTest `check_deps_rejects_foreign` checks that it rejects.
+- README: a short "Building" section covering `pixi run build`/`test`/`package` and the `GAME_DIR` variable for `run`.
+
+## Phase 1b: Windows regression baseline (before any Linux edit)
+The repo has no tests today. Add one end-to-end smoke test that runs on both platforms and passes on unmodified `master` first.
+- `tests/il_target.c` is a tiny program with a marker byte sequence in `.text`. It sleeps briefly and exits.
+- `tests/fixture/` holds the test configuration and script:
+  - `InfinityLoader.ini`: `ExeNames=il_target.exe,il_target`, `LuaPatchMode=EXTERNAL`, `LuaLibrary=` the bundled LuaJIT, `Debug=1`, `LogFile`.
+  - `InfinityLoader.db`: one marker pattern, and on Linux one `Symbol=` entry.
+  - An `EarlyMain.lua` that writes the resolved pattern address and `"OK"` to `result.txt`.
+- `tests/run_e2e.py` copies the stage and fixture into a temp dir, then runs the loader (under `$WINE` if set) with a timeout. It asserts that `result.txt` says OK and the address matches the target's marker, and that the log has no `[!]` lines.
+- **pixi tasks:**
+  - `test` runs `run_e2e.py` natively on win-64 and on linux-64, plus CTest on Linux.
+  - A separate pixi environment `wintest` (linux-64 only, feature with `python` and `gh`) holds the Wine regression tasks. Wine isn't on conda-forge, so:
+    - `setup-wine` downloads a **pinned portable Wine tarball** (Kron4ek Wine-Builds, an exact version) into `build/wine`. It checks the archive's sha256 against a value pinned in `pixi.toml`, and is skipped if `build/wine/bin/wine` already exists. It uses only `curl` + `tar`, both present on the Deck and on ubuntu runners.
+    - `test-wine` (`depends-on = ["setup-wine"]`) downloads the latest Windows CI artifact with `gh run download`, then runs `run_e2e.py` with `WINE="${WINE:-build/wine/bin/wine}"` and a throwaway `WINEPREFIX` under `build/`.
+    - Usage: `pixi run -e wintest test-wine`. `$WINE` can override the Wine binary; no Proton or Steam path is hard-coded.
+  - *shortcut: Windows binaries aren't built locally on Linux (MSVC v145 + ClangCL don't run under Wine in any practical way); `test-wine` tests the CI-built artifact. Upgrade with clang-cl + xwin if offline Windows builds are ever needed.*
+- The Windows CI job builds `il_target.exe` with `cl` and runs `pixi run test` natively. That makes this the regression gate for every later phase; `test-wine` is the local check.
+- **Order:** land this phase (pixi + Windows CI + Windows e2e) before Phase 2, so the baseline is green on untouched Windows code.
+
+## Phase 2: Portability layer (keeps call-site churn low)
+- New `InfinityLoaderCommon/headers/common/platform_linux.h`, included from `infinity_loader_common_types.h` under `#ifndef _WIN32`. It provides:
+  - Types: `TCHAR=char`, `TEXT(x) x`, `DWORD`/`HANDLE`/`HMODULE`, `__int8..64`, empty `__stdcall`/`__cdecl`/`__fastcall`/`__thiscall`, `ERROR_SUCCESS`.
+  - CRT shims: `_countof`, `strcpy_s`, `strncpy_s`, `memcpy_s`, `_vsnprintf_s`, `_stricmp`.
+  - 1:1 function shims: `LoadLibrary`→`dlopen`, `GetProcAddress`→`dlsym`, `FreeLibrary`, `VirtualProtect`→`mprotect` (page-aligned, with a PAGE_*↔PROT_* map), `GetLastError`→`errno`, `GetCurrentThreadId`→`syscall(SYS_gettid)` (glibc 2.28 has no `gettid()` wrapper), `MessageBox`→stderr + log.
+- `String` already becomes `std::string` when `UNICODE` is not defined (`infinity_loader_common_types.h:17-46`).
+- `dll_api.h`: on Linux, `EXPORT` becomes `__attribute__((visibility("default")))`. This replaces `infinity_loader_dll.def`.
+- Fix the non-portable token paste `"{}"##str` at `infinity_loader_dll.cpp:45`. Use `"{}" str`, which works on both platforms.
+- Hardcoded backslashes (`file_util.cpp:310-328`, `extra_pattern_dbs\\*.db`) become `std::filesystem::path` operators. `_wfopen`→`fopen`.
+
+## Phase 3: Non-1:1 Linux implementations (`#else` branches in place)
+| Area | File(s) | Linux replacement |
+|---|---|---|
+| Launch and inject | `InfinityLoader/source/InfinityLoader/infinity_loader.cpp` | Set up shared state, `fork`, then `execv` the game with `LD_PRELOAD=<dir>/libInfinityLoaderDLL.so` and `IL_SHARED_FD=<fd>`; the parent waits with `waitpid`. Skip the msvcp version check and the Wine detection. |
+| Shared memory | `InfinityLoaderCommon/.../shared_state_mapped_memory.cpp` | `memfd_create` + `mmap`, and clear CLOEXEC so the fd survives exec. The stdio "handles" become fds 0/1/2. |
+| DLL entry | `InfinityLoaderDLL/.../infinity_loader_dll.cpp` (`Init`, ~:2174) | An `__attribute__((constructor))` reads `IL_SHARED_FD`, unsets `LD_PRELOAD`, and calls the existing `Init`. It runs before `main`, so on Linux the `Hardcoded_WinMainPatchLocation` hook isn't needed. |
+| Image / `.text` | `shared_state.cpp:161-168, 532-546`, `protection_util.cpp:162-172` | `dl_iterate_phdr`, first object (the main exe): base = `dlpi_addr`, `.text` = the executable PT_LOAD segment. `EnumProcessModules` → also `dl_iterate_phdr`. |
+| AllocateNear | `infinity_loader_common.cpp:781` | `mmap` with hint addresses within ±2 GB of the image, using `MAP_FIXED_NOREPLACE`. |
+| Pattern cache | `ini_util.cpp` (`CachedAddress(es)`) | On Linux, store addresses relative to the image base, because a PIE loads at a different base each run. The Windows format is unchanged. |
+| `Symbol=` key | `ini_util.cpp` (pattern section parsing, ~:504-710) | A new key that resolves from a `.symtab` map built once from `/proc/self/exe` (`Elf64_Shdr`/`Elf64_Sym` + `abi::__cxa_demangle`). It applies before `Operations=`, so existing `ADD`/`READ` operations still compose with it. |
+| ExeNames | the shipped Linux `InfinityLoader.ini` | `baldursgate,baldursgateii,icewinddale` |
+| INI files | `infinity_loader_common.cpp:627-701` (the `GetINI*`/`SetINI*` wrappers), `infinity_loader_dll.cpp:199` | A small portable INI reader/writer behind the existing wrappers: case-insensitive keys, `;` comments, section names, write-back. Windows keeps the Win32 profile API. |
+| Console | `infinity_loader.cpp` (hide/show console), `infinity_loader_dll.cpp:1313,1359`, `infinity_loader_common.cpp:447-499` | No-ops; stdio is inherited. `_getch` → `getchar`. |
+| Crash handler | `InfinityLoaderUtil/.../crash_handler.cpp`, the `__try` blocks | `sigaction` for SEGV/BUS/ILL/FPE, then `backtrace_symbols_fd` into the log. `DumpCrashInfo` takes a `void*` context. No minidump. |
+| Function tables | `RtlAddFunctionTable`/`RtlLookupFunctionEntry` Lua exports (`infinity_loader_dll.cpp:846,856`) | Return "unsupported" on Linux. *shortcut: JIT'd hooks have no unwind info; add `__register_frame` if exceptions must cross hooks.* |
+| AssemblyWriter | `InfinityLoaderCommon/.../assembly_writer.cpp:44-173` | A SysV branch: argument registers rdi, rsi, rdx, rcx, r8, r9; no shadow space; rsi and rdi added to the volatile set. This also covers callers such as `writeCallHookProcAfterCall` (`infinity_loader_dll.cpp:1934-1958`). |
+| Lua providers | `LuaProvider52/.../lua_provider.cpp:47-90`, `LuaJITProvider/.../lua_provider.cpp` | Covered by the shims. Check `lua_implementation_x64.h` struct copies against the Linux Lua 5.2 build (`errorJmp` is a `jmp_buf` wrapper). |
+
+**Self-checks (CTest, run in CI):**
+1. INI parser round-trip.
+2. The Phase 1b e2e test, now also run on Linux. It also checks a `Symbol=` lookup and a hook that goes through the AssemblyWriter SysV path.
+
+**Gate:** `sceptical-validator` once the e2e test passes.
+
+## Phase 4: EEex and LuaBindings on the Linux ELF
+- **Generator input:** reuse `Core-Shared-Files/generate_bindings/in/Baldur-v2.7.3.0.h` (see Phase 0). Add `fixup_linux.py` and `packing_linux.txt`, which drops the MSVC RTTI/CRT packs.
+- **Layout check:** add `tests/layout_check.py`. For each of about 30 hot structs it picks a field, disassembles a `.symtab` accessor (e.g. `CGameSprite::GetActiveStats`) with `objdump`, and compares the offsets against `offsetof` values dumped from a small GCC-compiled TU built from the generated header. It runs locally against the games in `/mnt/modbox/...`; it is not a CI test, because the game binaries can't go into CI.
+- **`scripts/generate_bindings/generate_bindings.py`:** add an `-abi=itanium` flag that:
+  - makes vtables Itanium (two destructor slots, offset-to-top/RTTI prefix) instead of the single MSVC deleting destructor;
+  - stops emitting `__thiscall`;
+  - stops rewriting hidden struct-return pointers as explicit arguments (`engine_lua_wrappers.txt` gets a Linux variant where needed).
+  Add `RUN_GENERATE_HEADER.sh` next to each `.bat`.
+- **Generated output:** goes into sibling `*_generated_linux` dirs inside the existing projects (for example `LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux/`). CMake picks the Linux dirs; the vcxproj is untouched.
+- **Prelude:** guard `<d3dx9.h>` and `<mbstring.h>` (`prelude_eeex.txt`) with `#ifdef _WIN32`. Re-check the `CGameSprite::MakeLocal` reimplementation for `long`.
+- **EEex-Core-Shared-Files Linux branches:**
+  - `profiler_assembly.asm` → a new `profiler_assembly.S` in GAS that saves the SysV volatile set. `profiler.cpp:388` reads `rdi`.
+  - `time_util.cpp`: `clock_gettime`, and the refresh rate from `p_SDL_GetCurrentDisplayMode` (added as a pattern).
+  - `util.cpp` `getStackBase` → `pthread_getattr_np`.
+  - `uncap_fps.cpp`: `#ifdef` out the DX9 VSync branch.
+  - `EEex.cpp`: `Override_crashHandler` uses the signal context; `_mbsicmp` → `strcasecmp`.
+  - `debug_window.cpp`: vendor `imgui_impl_sdl2` and `imgui_impl_opengl3` into `lib_source/ImGui` and `lib_headers/imgui`. SDL2 is static in the game, so the backend has to call it through `Symbol=`-resolved pointers. Build the backend against a small header that redirects its `SDL_*` calls to `p_SDL_*`. GL comes from `dlsym` on the libGL the game loads.
+  - `getMemberPtr` (`main.cpp:19-22`) already works for non-virtual functions on Itanium; add a `static_assert`/comment.
+- **Linux db:** `scripts/generate_linux_db.py <game-elf> <windows-db>` emits a `Symbol=` section for every Windows db name that matches a demangled `.symtab` name, including `Hardcoded_lua*` and `Hardcoded_SDL*`. It reports the names left unmatched (the `Data-*` hook sites) so they can be ported by hand.
+- **Outside this repo:** the `.db` hook-site byte patterns and EEex's Lua-side asmtk hook strings (Win64 registers and shadow space) live in the Bubb13/EEex repo. They need a matching SysV port there; EEex won't run on Linux without it.
+- v2.6.6.0 and PSTEE stay Windows-only: no Linux binaries of those versions are installed.
+- **Gate:** `sceptical-validator`, then a manual game run.
+
+## Phase 5: GitHub workflow `.github/workflows/build.yml`
+The workflow only calls pixi tasks, so CI and local builds stay identical.
+- **Triggers:** push to `master`, pull requests, `workflow_dispatch`, tags `v*`.
+- **Job `windows`** (`windows-latest`):
+  - Set up MSVC with `ilammy/msvc-dev-cmd`. MSVC isn't on conda, so it comes from the runner.
+  - Install pixi with `prefix-dev/setup-pixi` (`cache: true`).
+  - `pixi run package`. On win-64 this task:
+    - builds LuaJIT with `LuaJIT/src/msvcbuild.bat`. `BUILD_x64.bat` hardcodes a VS 2022 path, so the task doesn't use it.
+    - runs `msbuild Deploy/Deploy.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<root>\` with `DEPLOY_DIRECTORY=build/stage`, which reuses the existing `COPY_TO_GAME.ps1` layout (`EEex/loader/…`, `pdb/…`).
+    - zips the stage into `dist/InfinityLoader-windows-x64.zip` and `-pdb.zip`.
+  - If the runner lacks toolset v145, pass `/p:PlatformToolset=v143`. ClangCL needs the VS LLVM component, which the runner image already ships.
+  - `pixi run test` runs the native e2e test, which is the Windows regression gate. Also upload the stage together with `il_target.exe` as the `InfinityLoader-windows-x64-test` artifact for `test-wine`.
+- **Job `linux`** (`ubuntu-latest`; no container, because pixi provides the sysroot and toolchain):
+  - Install pixi with `setup-pixi`, then `pixi run test` and `pixi run check-deps`.
+  - `pixi run package` writes `dist/InfinityLoader-linux-x64.tar.gz` in the `EEex/loader/` layout. A tarball keeps the exec bits and `.so` symlinks.
+- **Job `release`** (only on `v*` tags; needs both jobs): download the artifacts, then `TAG=$GITHUB_REF_NAME pixi run publish`, using `GH_TOKEN` from `secrets.GITHUB_TOKEN` and `contents: write` permission.
+- Each job uploads its archive with `actions/upload-artifact` on every run, so pull requests get downloadable builds.
+
+## Critical files
+- **New:**
+  - `pixi.toml`, `pixi.lock`
+  - `CMakeLists.txt`
+  - `InfinityLoaderCommon/headers/common/platform_linux.h`
+  - `scripts/check_linux_deps.sh`
+  - `scripts/generate_linux_db.py`
+  - `tests/il_target.c`, `tests/fixture/`, `tests/run_e2e.py`, CTest
+  - `EEex-Core-Shared-Files/source/profiler_assembly.S`
+  - `.github/workflows/build.yml`
+  - `*_generated_linux/` dirs
+- **Edited (`#else` branches only):**
+  - `infinity_loader.cpp`
+  - `infinity_loader_dll.cpp`
+  - `infinity_loader_common.cpp`
+  - `shared_state*.cpp`
+  - `assembly_writer.cpp`
+  - `protection_util.cpp`
+  - `ini_util.cpp`
+  - `file_util.cpp`
+  - `crash_handler.cpp`
+  - `dll_api.h`
+  - `infinity_loader_common_types.h`
+  - the EEex-Core files listed above
+  - `generate_bindings.py`
+  - `README.md`
+
+## Verification
+1. **Linux local** (Steam Deck): `pixi run test`. The e2e test proves preload, shared memory, pattern scan, provider load and the AssemblyWriter SysV call path.
+2. `pixi run check-deps`: every ELF NEEDs only glibc, `libgcc_s` or our own libs, and every RPATH/RUNPATH starts with `$ORIGIN`.
+3. **Windows:**
+   - The CI build of Deploy succeeds and `pixi run test` passes natively.
+   - Locally, `pixi run -e wintest test-wine` passes against the CI artifact. Run it once on the baseline commit and again after each phase.
+   - The zip layout matches the existing `EEex/loader` deploy layout.
+4. **CI:** push a test tag `v0.0.0-test` to a fork; the release gets both archives.
+5. **Symbol resolution on real binaries:** run `pixi run gen-linux-db` against all three games and check the match count is at least 351. Run `tests/layout_check.py` against `baldursgate`.
+6. **Game:** run the loader from `/mnt/modbox/games/bgee/game` (GOG). For IWD:EE, set Steam launch options to `<dir>/InfinityLoader %command%`. Before testing, back up the installed Windows `infinityloader.ini`/`.db`; the Linux files go next to them under the Linux names. EEex should load, `EEex_` Lua globals should exist, and the log should be free of errors. A full EEex run also needs the EEex-repo SysV port of the Lua hooks.
