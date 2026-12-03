@@ -3,3 +3,6 @@
 
 [ini_util]
 op_write_bytes_bad_hex_fails = { windows = "WRITE BYTES with bad hex logs the error but returns success (ini_util.cpp handlePatternOperations: `return true` without `result = false`)", wine = "same as windows" }
+
+[ini]
+get_long = { wine = "Wine truncates a value longer than the 1024-char buffer without ERROR_MORE_DATA; GetINIStr only retries with ProtonCompatibility set (infinity_loader_common.cpp:632)" }

@@ -45,10 +45,10 @@ def main() -> None:
     inc = ["InfinityLoaderDLL/source/InfinityLoaderDLL", "InfinityLoaderDLL/headers/InfinityLoaderDLL",
            "InfinityLoaderCommon/headers/common", "InfinityLoaderCommon/source/common", "tests/unit"]
     for test in (ROOT / "tests" / "unit").glob("*_test.cpp"):
-        cl("/std:c++20", "/permissive-", "/EHsc", "/DUNICODE", "/D_UNICODE", "/DSHARED_MEMORY_DLL_HOST",
+        cl("/Zi", "/std:c++20", "/permissive-", "/EHsc", "/DUNICODE", "/D_UNICODE", "/DSHARED_MEMORY_DLL_HOST",
            "/D_CRT_SECURE_NO_WARNINGS", *(f"/I{ROOT / i}" for i in inc), test,
            f"/Fe{OUT / ('unit_' + test.stem.removesuffix('_test') + '.exe')}",
-           "/link", ROOT / "x64" / "Release" / "InfinityLoaderCommon.lib", crt="/MD")
+           "/link", "/DEBUG", ROOT / "x64" / "Release" / "InfinityLoaderCommon.lib", crt="/MD")  # PDB: coverage
 
 
 if __name__ == "__main__":

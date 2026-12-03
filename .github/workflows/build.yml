@@ -34,6 +34,8 @@ jobs:
           $root = (Get-Location).Path
           & "$env:ProgramFiles\OpenCppCoverage\OpenCppCoverage.exe" --quiet --cover_children `
             --sources $root --excluded_sources "$root\tests" --excluded_sources "$root\lib_source" `
+            --excluded_sources "$root\build" --excluded_sources "$root\InfinityLoaderDLL\asmjit" `
+            --excluded_sources "$root\InfinityLoaderDLL\asmtk" `
             --export_type cobertura:build/coverage.xml --export_type html:build/coverage `
             -- pixi run python tests/run_e2e.py build/stage/EEex/loader build/test
       - name: Coverage summary
@@ -41,8 +43,10 @@ jobs:
         continue-on-error: true
         shell: python
         run: |
-          import os, xml.etree.ElementTree as ET
-          rows = [f"| {p.get('name')} | {float(p.get('line-rate')) * 100:.1f}% |" for p in ET.parse("build/coverage.xml").iter("package")]
+          import ntpath, os, xml.etree.ElementTree as ET
+          # One package per copy of a module (one per scenario dir), each with the merged rate: keep one per name.
+          rates = {ntpath.basename(p.get("name")): float(p.get("line-rate")) for p in ET.parse("build/coverage.xml").iter("package")}
+          rows = [f"| {name} | {rate * 100:.1f}% |" for name, rate in sorted(rates.items())]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write("### Line coverage (not a gate)\n\n| Module | Lines |\n|---|---|\n" + "\n".join(rows) + "\n")
       - uses: actions/upload-artifact@v7
