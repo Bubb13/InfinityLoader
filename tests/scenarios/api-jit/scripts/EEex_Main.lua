@@ -19,7 +19,7 @@ check("jit_at_code_page", function()
 	assert(page and size and size > 0, "AllocCodePageInternal failed")
 	assert(math.abs(page - EEex_GetImageBase()) < 2^31, "page not within 2 GB of the image")
 	EEex_WriteU64(slot, 0)
-	EEex_JITAtInternal(page, function(n) assert(n <= size) return page end, asm)
+	EEex_JITAtInternal(page, function(n) assert(n <= size) end, asm) -- nil: keep this address
 	EEex_ExposeToLua(page, "il_jitted_at")
 	il_jitted_at()
 	assert(EEex_ReadU64(slot) == 42)

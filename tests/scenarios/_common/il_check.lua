@@ -20,7 +20,3 @@ function done()
 	line("DONE")
 	out:close()
 end
-
-function libname(base)
-	return package.config:sub(1, 1) == "\\" and base .. ".dll" or "lib" .. base .. ".so"
-end
