@@ -1,111 +1,196 @@
-"""End-to-end smoke test: loader -> il_target -> DLL injection -> pattern scan -> LuaProvider -> EEex_Main.lua.
+"""Behavioural test suite: runs every tests/scenarios/<name>/ against a built loader.
 
-Usage: run_e2e.py <dir>...
-The top-level files of every <dir> (loader, its DLLs, the LuaJIT provider + Lua library, il_target) are
-copied flat into a temp dir, then tests/fixture/ on top. Set WINE to run Windows binaries under Wine,
-IL_E2E_KEEP=1 to keep the temp dir.
+Usage: run_e2e.py <stage_loader_dir> <bin_dir> [-k NAME]
+  stage_loader_dir  the staged EEex/loader dir (loader, its DLLs, Lua52/, LuaJIT/, v2.7.3.0/)
+  bin_dir           the test binaries: il_target*, the Lua library, app-local runtime DLLs
+Set WINE to run Windows binaries under Wine, IL_E2E_KEEP=1 to keep passing scenario dirs (build/e2e/<name>/).
 
-The loader always exits 0 and waits for a key on error, so only the files it leaves behind are judged.
+Each scenario dir gets the top-level files of stage_loader_dir, its scenario.toml `stage_dirs`, bin_dir, the
+shared il_check.lua and the scenario's own files. The loader always exits 0 and waits for a key on error, so
+only the files it leaves behind are judged. See .claude/plans/phase-1c.md for the scenario format.
 """
-import configparser
+import argparse
+import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import time
+import tomllib
 from pathlib import Path
 
-FIXTURE = Path(__file__).resolve().parent / "fixture"
-TIMEOUT = 120
-MARKER = b"IL-E2E-MARKER-1\0".hex().upper()  # il_target.c's il_marker.magic
+TESTS = Path(__file__).resolve().parent
+SCENARIOS = TESTS / "scenarios"
+OUT = TESTS.parent / "build" / "e2e"
+WINE = os.environ.get("WINE")
+ENV = "wine" if WINE else "windows" if os.name == "nt" else "linux"
+LOADER = "InfinityLoader" if ENV == "linux" else "InfinityLoader.exe"
+LUA_LIB = "libluajit-5.1.so.2" if ENV == "linux" else "lua51.dll"
+LUA52_MAGIC = b"IL-E2E-LUA52-1\0\0"  # il_target_lua52.c's marker; the function pointers start after 3 more
+DEFAULTS = {"target": "il_target", "stage_dirs": ["LuaJIT"], "runs": 1, "until": [], "allow_log": [],
+            "result": True, "stdout": False, "timeout": 120, "skip": [], "xfail": {}}
+RUN_FILES = ("result.txt", "target.txt", "before_patch.txt")
 
 
-def fail(tmp: Path, msg: str) -> None:
-    print(f"FAIL: {msg}\n--- temp dir: {tmp}")
-    for name in ("il.log", "result.txt", "target.txt"):
-        p = tmp / name
-        print(f"--- {name}:\n{p.read_text(errors='replace') if p.exists() else '<missing>'}")
-    sys.exit(1)
+def read(p: Path) -> str:
+    return p.read_text(errors="replace") if p.exists() else ""
 
 
-def run_once(tmp: Path, cmd: list[str], wine: str | None) -> None:
-    for name in ("result.txt", "target.txt"):
-        (tmp / name).unlink(missing_ok=True)
+def lua52_db() -> str:
+    # One db section per function of il_lua52_funcs.h, read out of il_target_lua52's marker table.
+    names = re.findall(r"^X\((\w+)\)", read(TESTS / "il_lua52_funcs.h"), re.M)
+    return "".join(f"\n[Hardcoded_{n}]\nPattern={LUA52_MAGIC.hex().upper()}\nOperations=ADD {40 + 8 * i}, READ QWORD\n"
+                   for i, n in enumerate(names))
 
+
+def prepare(name: str, sc: dict, stage: Path, bin_dir: Path):
+    d = OUT / name
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    for src in [stage, *(stage / s for s in sc["stage_dirs"]), bin_dir]:
+        for f in src.iterdir():
+            if f.is_file():
+                shutil.copy2(f, d)
+    shutil.copy2(SCENARIOS / "_common" / "il_check.lua", d)
+    shutil.copytree(SCENARIOS / name, d, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("scenario.toml", "check.py", "__pycache__"))
+    ini = d / "InfinityLoader.ini"
+    ini.write_text(read(ini).replace("[General]\n", f"[General]\nLuaLibrary={LUA_LIB}\n", 1)
+                   + read(SCENARIOS / "_base" / f"{sc['target']}.ini"))
+    if sc["target"] == "il_target_lua52":
+        db = d / "InfinityLoader.db"
+        db.write_text(read(db) + lua52_db())
+    hooks = None
+    if (SCENARIOS / name / "check.py").exists():
+        spec = importlib.util.spec_from_file_location(f"check_{name}", SCENARIOS / name / "check.py")
+        hooks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hooks)
+    return d, hooks
+
+
+def call(hooks, hook: str, *args) -> list[str]:
+    if not hasattr(hooks, hook):
+        return []
+    try:
+        return list(getattr(hooks, hook)(*args) or [])
+    except Exception as e:  # a hook that trips over a missing file is a failure, not a crash of the suite
+        return [f"check.py {hook}(): {type(e).__name__}: {e}"]
+
+
+def met(d: Path, cond: str) -> bool:
+    kind, _, arg = cond.partition(":")
+    return (d / arg).exists() if kind == "file" else re.search(arg, read(d / "il.log")) is not None
+
+
+def kill(p: subprocess.Popen) -> None:
+    p.kill()  # natively, the loader's job object takes the target with it
+    if WINE:  # under Wine it doesn't
+        subprocess.run([Path(shutil.which(WINE) or WINE).with_name("wineserver"), "-k"])
+    p.wait()
+
+
+def launch(d: Path, sc: dict) -> list[str]:
     kwargs = {}
     if os.name == "nt":
         # A hidden console of our own: the DLL AttachConsole()s to the loader and shows a MessageBox if that fails.
         si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)  # SW_HIDE
         kwargs = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": si}
-    try:
-        subprocess.run(cmd, cwd=tmp, stdin=subprocess.DEVNULL, timeout=TIMEOUT, **kwargs)
-    except subprocess.TimeoutExpired:
-        if wine:
-            subprocess.run([Path(shutil.which(wine) or wine).with_name("wineserver"), "-k"])  # the job object can't reach Wine's children
-        fail(tmp, f"loader still running after {TIMEOUT}s (blocked on an error prompt?)")
+    with open(d / "stdout.txt", "wb") as out:
+        p = subprocess.Popen(([WINE] if WINE else []) + [str(d / LOADER)], cwd=d, stdin=subprocess.DEVNULL,
+                             stdout=out if sc["stdout"] else None, **kwargs)
+        deadline = time.monotonic() + sc["timeout"]
+        while p.poll() is None:
+            if sc["until"] and all(met(d, u) for u in sc["until"]):
+                kill(p)
+                return []
+            if time.monotonic() > deadline:
+                kill(p)
+                return [f"still running after {sc['timeout']}s (blocked on an error prompt?)"]
+            time.sleep(0.2)
+    return [f"until not met: {u}" for u in sc["until"] if not met(d, u)]
 
-    if not (tmp / "il.log").exists():
-        fail(tmp, "no il.log: the loader did not start")
-    log = (tmp / "il.log").read_text(errors="replace")
-    # Under Wine only the loader's own lines reach the log; the DLL's output is lost (no console to attach to).
-    if errors := [line for line in log.splitlines() if "[!]" in line]:
-        fail(tmp, f"log has errors: {errors}")
 
-    result = (tmp / "result.txt").read_text().split() if (tmp / "result.txt").exists() else []
-    target = (tmp / "target.txt").read_text().split() if (tmp / "target.txt").exists() else []
-    if result[:1] != ["OK"] or len(result) != 2:
-        fail(tmp, "EEex_Main.lua did not report OK")
-    if len(target) != 3:
-        fail(tmp, "il_target did not run to completion")
-    if result[1] != target[0]:
-        fail(tmp, f"pattern address {result[1]} != il_marker address {target[0]}")
+def judge(d: Path, sc: dict, hooks) -> tuple[list[str], int]:
+    fails = []
+    lines = read(d / "result.txt").splitlines()
+    if sc["result"]:
+        if lines[-1:] != ["DONE"]:
+            fails.append("result.txt has no DONE: the script never ran or died")
+        fails += [line for line in lines if line.startswith("FAIL")]
+        target = dict(line.split(" ", 1) for line in read(d / "target.txt").splitlines() if " " in line)
+        for line in lines:
+            if line.startswith("EXPECT "):
+                _, key, value = line.split(" ", 2)
+                if target.get(key) != value:
+                    fails.append(f"EXPECT {key}: script has {value}, target.txt has {target.get(key)}")
+    # Scenarios waiting for a [!] line exist to produce errors, and the loader logs follow-up [!] lines too.
+    if not any(u.startswith("log:") for u in sc["until"]):
+        fails += [f"log: {line.strip()}" for line in read(d / "il.log").splitlines()
+                  if "[!]" in line and not any(re.search(a, line) for a in sc["allow_log"])]
+    return fails + call(hooks, "check", d, ENV), sum(line.startswith("PASS") for line in lines)
 
-    # Main.lua runs before Hardcoded_malloc/free resolve, and under Wine their [!] errors never reach the log.
-    ini = configparser.ConfigParser(interpolation=None, strict=False)
-    ini.read(tmp / "InfinityLoader.ini")
-    for section, expected in (("Hardcoded_malloc", target[1]), ("Hardcoded_free", target[2])):
-        if (got := ini.get(section, "CachedAddress", fallback=None)) != expected:
-            fail(tmp, f"[{section}] resolved to {got}, il_target has {expected}")
+
+def run_scenario(name: str, sc: dict, stage: Path, bin_dir: Path) -> tuple[list[str], int]:
+    d, hooks = prepare(name, sc, stage, bin_dir)
+    fails = call(hooks, "setup", d)
+    passed = 0
+    for run in range(1, sc["runs"] + 1):
+        if run > 1:
+            fails += call(hooks, "between_runs", d)
+        for f in RUN_FILES:
+            (d / f).unlink(missing_ok=True)
+        run_fails = launch(d, sc)
+        judged, passed = judge(d, sc, hooks)
+        fails += [f"run {run}: {f}" for f in run_fails + judged]
+    return fails, passed
+
+
+def report(rows: list[tuple[str, str, str]]) -> None:
+    width = max(len(r[0]) for r in rows)
+    for name, status, detail in rows:
+        print(f"{name:<{width}}  {status:<5}  {detail}")
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a") as f:
+            f.write(f"### Behavioural suite ({ENV})\n\n| Scenario | Result | Detail |\n|---|---|---|\n")
+            f.writelines(f"| {n} | {s} | {d.replace('|', '/')} |\n" for n, s, d in rows)
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("stage", type=Path)
+    ap.add_argument("bin", type=Path)
+    ap.add_argument("-k", dest="only", help="run only this scenario")
+    args = ap.parse_args()
+    names = sorted(p.parent.name for p in SCENARIOS.glob("*/scenario.toml"))
+    if args.only:
+        if args.only not in names:
+            sys.exit(f"no scenario {args.only!r}; have: {', '.join(names)}")
+        names = [args.only]
 
-    wine = os.environ.get("WINE")
-    windows = os.name == "nt" or bool(wine)
-    tmp = Path(tempfile.mkdtemp(prefix="il_e2e_"))
+    rows, bad = [], False
+    for name in names:
+        sc = DEFAULTS | tomllib.loads(read(SCENARIOS / name / "scenario.toml"))
+        if ENV in sc["skip"]:
+            rows.append((name, "SKIP", f"skip {ENV}"))
+            continue
+        print(f"--- {name}", flush=True)
+        fails, passed = run_scenario(name, sc, args.stage, args.bin)
+        note = sc["xfail"].get(ENV)
+        status = ("XFAIL" if note else "FAIL") if fails else ("XPASS" if note else "PASS")
+        bad |= status in ("FAIL", "XPASS")
+        for f in fails:
+            print(f"    {f}")
+        if status == "FAIL":
+            for f in ("il.log", "result.txt", "target.txt", "stdout.txt"):
+                print(f"    --- {f}:\n{read(OUT / name / f) or '<missing or empty>'}")
+        detail = f"{passed} checks" + (f"; {fails[0]}" if fails else "") + (f" [xfail: {note}]" if note else "")
+        rows.append((name, status, detail))
+        if status in ("PASS", "XFAIL") and not os.environ.get("IL_E2E_KEEP"):
+            shutil.rmtree(OUT / name, ignore_errors=True)
 
-    for d in sys.argv[1:]:
-        files = [f for f in Path(d).iterdir() if f.is_file()]
-        if not files:
-            sys.exit(f"no files in {d}")
-        for f in files:
-            shutil.copy2(f, tmp)
-    shutil.copytree(FIXTURE, tmp, dirs_exist_ok=True)
-
-    ini = tmp / "InfinityLoader.ini"
-    lua_lib = "lua51.dll" if windows else "libluajit-5.1.so.2"
-    ini.write_text(ini.read_text().replace("[General]\n", f"[General]\nLuaLibrary={lua_lib}\n", 1))
-
-    loader = str(tmp / ("InfinityLoader.exe" if windows else "InfinityLoader"))
-    cmd = [wine, loader] if wine else [loader]
-
-    run_once(tmp, cmd, wine)
-
-    # Break the pattern: the second run can only pass through the CachedAddress the first run wrote.
-    db = tmp / "InfinityLoader.db"
-    if "CachedAddress=" not in db.read_text():
-        fail(tmp, "the first run cached no address")
-    broken = db.read_text().replace(f"Pattern={MARKER}", f"Pattern={MARKER[:-2]}01")
-    if broken == db.read_text():
-        fail(tmp, "could not find the marker pattern in the db to break it")
-    db.write_text(broken)
-    run_once(tmp, cmd, wine)
-
-    print("PASS" + (f" (kept {tmp})" if os.environ.get("IL_E2E_KEEP") else ""))
-    if not os.environ.get("IL_E2E_KEEP"):
-        shutil.rmtree(tmp)
+    report(rows)
+    sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":

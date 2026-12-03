@@ -22,4 +22,4 @@ rm -rf "$dir"
 gh run download "$run_id" -n InfinityLoader-windows-x64-test -D "$dir"
 
 "$WINE" wineboot -i >/dev/null # first prefix init is slow; keep it outside the test's timeout
-python tests/run_e2e.py "$dir/stage/EEex/loader" "$dir/stage/EEex/loader/LuaJIT" "$dir/test"
+python tests/run_e2e.py "$dir/stage/EEex/loader" "$dir/test" "$@"

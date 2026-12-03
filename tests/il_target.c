@@ -12,8 +12,8 @@ int main(void) {
 	// Written after the loader resumed us, so it also proves the process ran on normally.
 	FILE* out = fopen("target.txt", "w");
 	if (!out) return 1;
-	// run_e2e.py checks the Hardcoded_malloc/free the loader resolved against the last two lines.
-	fprintf(out, "%llu\n%llu\n%llu\n", (unsigned long long)(uintptr_t)&il_marker,
+	// `key value` lines: run_e2e.py compares them with the scripts' EXPECT lines and the INI cache.
+	fprintf(out, "il_marker %llu\nmalloc %llu\nfree %llu\n", (unsigned long long)(uintptr_t)&il_marker,
 		(unsigned long long)(uintptr_t)malloc, (unsigned long long)(uintptr_t)free);
 	return fclose(out) != 0;
 }

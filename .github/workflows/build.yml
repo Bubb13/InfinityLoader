@@ -20,6 +20,11 @@ jobs:
       - run: pixi run ci-prereqs # zlib/minizip for this MSVC, legacy D3DX9 headers
       - run: pixi run package
       - run: pixi run test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failures
+          path: build/e2e/
       - name: App-local MSVC runtime for test-wine
         shell: pwsh
         run: |
