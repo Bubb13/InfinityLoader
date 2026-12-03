@@ -17,6 +17,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           cache: true
+      - run: pixi run ci-prereqs # zlib/minizip for this MSVC, legacy D3DX9 headers
       - run: pixi run package
       - run: pixi run test
       - name: App-local MSVC runtime for test-wine

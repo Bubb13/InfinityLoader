@@ -11,6 +11,10 @@ Parent: [master-plan.md](master-plan.md), section "Phase 1b". This file replaces
   - `setup-wine` skips via `test -x`, not pixi `outputs`.
   - `test-wine` is `tests/test_wine.sh`.
   - `WINEDLLOVERRIDES` also disables the Mono/Gecko prompts (`mscoree,mshtml=`).
+- **The first CI run (47124219276) found three things the plan didn't foresee. 1a's win-64 build had never run.**
+  - **`DEPLOY_DIRECTORY` is ignored as an env var.** `User_Macros.props` defines it as an empty property, which hides the env var. It's now passed as `-p:` (a global property), which also reaches Deploy's child builds.
+  - **The committed `lib/x64/minizip.lib` + `zlibstatic.lib` don't link.** They hold `/GL` objects built by MSVC 14.51.36231, and the runner has 14.52, which refuses them (C1047). Runner MSVC versions drift (runner-images #14140), so pinning one doesn't last. `scripts/windows_ci_prereqs.py` (pixi `ci-prereqs`, CI only) rebuilds both libs from the same pinned zlib 1.3.1 tarball as the Linux build; the headers in `lib_headers/` are identical to it.
+  - **No legacy DirectX SDK on the runner.** The same script installs the D3DX9 headers from Microsoft's `Microsoft.DXSDK.D3DX` NuGet (sha256-pinned) at the exact June 2010 path the vcxproj files include. Only headers are needed: nothing links `d3dx9.lib`.
 - **Local dry run** (Deck, Wine 11.23): PASS, with the EEex-installed Windows loader (`/mnt/modbox/games/bgee/game/eeex/loader`, which ships `luajit/lua51.dll`) plus a scratch MinGW build of the target. A bad pattern fails. A changed exe mtime together with a broken pattern fails.
 
 ## Goal

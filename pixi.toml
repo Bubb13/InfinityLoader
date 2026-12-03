@@ -29,8 +29,11 @@ test-wine = { cmd = "bash tests/test_wine.sh", depends-on = ["setup-wine"] }
 # Needs a VS developer shell (msbuild on PATH). COPY_TO_GAME.ps1 doesn't create folders, so `stage` does.
 [target.win-64.tasks]
 stage = "rm -rf build/stage && mkdir -p build/stage/EEex/loader/Lua52 build/stage/EEex/loader/LuaJIT build/stage/EEex/loader/v2.6.6.0 build/stage/EEex/loader/v2.7.3.0 build/stage/pdb/Lua52 build/stage/pdb/LuaJIT build/stage/pdb/v2.6.6.0 build/stage/pdb/v2.7.3.0"
-build = { cmd = "msbuild Deploy/Deploy.vcxproj -m -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=$PIXI_PROJECT_ROOT/", env = { DEPLOY_DIRECTORY = "$PIXI_PROJECT_ROOT/build/stage" }, depends-on = ["stage"] }
+# DEPLOY_DIRECTORY must be a global property: User_Macros.props defines it (empty), which hides an env var.
+build = { cmd = "msbuild Deploy/Deploy.vcxproj -m -p:Configuration=Release -p:Platform=x64 -p:SolutionDir=$PIXI_PROJECT_ROOT/ -p:DEPLOY_DIRECTORY=$PIXI_PROJECT_ROOT/build/stage", depends-on = ["stage"] }
 package = { cmd = "mkdir -p dist && python -m zipfile -c dist/InfinityLoader-windows-x64.zip build/stage/EEex && python -m zipfile -c dist/InfinityLoader-windows-x64-pdb.zip build/stage/pdb", depends-on = ["build"] }
+# CI only: rewrites the tracked lib/x64 libs and needs admin (see the script).
+ci-prereqs = "python scripts/windows_ci_prereqs.py"
 # Test-only lua51.dll (Deploy doesn't ship one). msvcbuild.bat builds in-tree, so build a copy; skipped while LuaJIT/src is unchanged.
 luajit = { cmd = "rm -rf build/LuaJIT && mkdir -p build/test && cp -r LuaJIT build/LuaJIT && cd build/LuaJIT/src && cmd /c msvcbuild.bat && cp lua51.dll ../../test/", inputs = ["LuaJIT/src/**"], outputs = ["build/test/lua51.dll"] }
 il-target = { cmd = "mkdir -p build/test && cl /nologo /O2 /MT tests/il_target.c /Fobuild/test/il_target.obj /Febuild/test/il_target.exe /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /DYNAMICBASE:NO" }
