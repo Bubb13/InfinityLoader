@@ -116,4 +116,5 @@ Infinity Loader is utilized by [EEex](https://github.com/Bubb13/EEex) since [ver
 Builds run through [pixi](https://pixi.sh), which provides the toolchain:
 
 - **Linux** (native port, work in progress): `pixi run build`, `pixi run test`, `pixi run check-deps`, `pixi run package`. The staged files land in `build/stage/EEex/loader/` and the archive in `dist/`. Every binary needs only glibc and `libgcc_s`; `check-deps` enforces this.
-- **Windows**: from a Visual Studio developer prompt, `pixi run package` builds `Deploy/Deploy.vcxproj` into `build/stage/` and zips it into `dist/`. Building from `InfinityLoader.sln` in Visual Studio still works as before.
+- **Windows**: from a Visual Studio developer prompt, `pixi run package` builds `Deploy/Deploy.vcxproj` into `build/stage/` and zips it into `dist/`. Building from `InfinityLoader.sln` in Visual Studio still works as before. `pixi run test` runs the end-to-end smoke test (`tests/run_e2e.py`): the loader injects into a tiny target exe and a Lua script checks a pattern address.
+- **Windows binaries under Wine** (on Linux): `pixi run test-wine` downloads a pinned portable Wine and runs the same smoke test against the Windows build of this branch's latest successful CI run (needs `gh auth login`; `RUN_ID` picks a run, `WINE` another Wine).

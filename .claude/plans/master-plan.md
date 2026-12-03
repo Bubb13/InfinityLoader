@@ -68,20 +68,25 @@ What this changes in the plan:
 - Add `scripts/check_linux_deps.sh`. It fails if `readelf -d` lists any NEEDED outside that allowlist, or any RPATH/RUNPATH not starting with `$ORIGIN`. CI uses it; the CTest `check_deps_rejects_foreign` checks that it rejects.
 - README: a short "Building" section covering `pixi run build`/`test`/`package` and the `GAME_DIR` variable for `run`.
 
-## Phase 1b: Windows regression baseline (before any Linux edit)
+## Phase 1b: Windows regression baseline (before any Linux edit) — implemented, waiting on the first green CI run + `test-wine`
+**Detailed plan: [phase-1b.md](phase-1b.md). Where it disagrees with this sketch, phase-1b.md wins.** It changes the script to `EEex_Main.lua` (EXTERNAL mode), puts `Hardcoded_malloc/free` in the INI, drops the `wintest` env, and moves the Linux e2e run to Phase 3.
 The repo has no tests today. Add one end-to-end smoke test that runs on both platforms and passes on unmodified `master` first.
-- `tests/il_target.c` is a tiny program with a marker byte sequence in `.text`. It sleeps briefly and exits.
+- `tests/il_target.c` is a tiny program with a marker in `.text` (magic bytes, then `&malloc` and `&free`). It writes those three addresses to `target.txt` and exits.
 - `tests/fixture/` holds the test configuration and script:
-  - `InfinityLoader.ini`: `ExeNames=il_target.exe,il_target`, `LuaPatchMode=EXTERNAL`, `LuaLibrary=` the bundled LuaJIT, `Debug=1`, `LogFile`.
-  - `InfinityLoader.db`: one marker pattern, and on Linux one `Symbol=` entry.
-  - An `EarlyMain.lua` that writes the resolved pattern address and `"OK"` to `result.txt`.
-- `tests/run_e2e.py` copies the stage and fixture into a temp dir, then runs the loader (under `$WINE` if set) with a timeout. It asserts that `result.txt` says OK and the address matches the target's marker, and that the log has no `[!]` lines.
+  - `InfinityLoader.ini`: `ExeNames=il_target.exe,il_target`, `LuaPatchMode=EXTERNAL`, `Debug=1`, `LogFile`, and the `Hardcoded_malloc`/`Hardcoded_free` patterns. `run_e2e.py` adds `LuaLibrary=` for the OS it runs on.
+  - `InfinityLoader.db`: one marker pattern. Phase 3 adds a `Symbol=` entry.
+  - `scripts/EEex_Main.lua` writes the resolved pattern address and `"OK"` to `result.txt`.
+- `tests/run_e2e.py` copies the stage and fixture into a temp dir, then runs the loader (under `$WINE` if set) with a timeout. It asserts four things:
+  - `result.txt` says OK and its address matches the target's marker;
+  - the `Hardcoded_malloc`/`free` values cached in the INI match the target's;
+  - the log has no `[!]` lines;
+  - a second run passes with the db pattern broken, which proves the cache path.
 - **pixi tasks:**
-  - `test` runs `run_e2e.py` natively on win-64 and on linux-64, plus CTest on Linux.
-  - A separate pixi environment `wintest` (linux-64 only, feature with `python` and `gh`) holds the Wine regression tasks. Wine isn't on conda-forge, so:
+  - `test` runs `run_e2e.py` natively on win-64. Phase 3 adds it to linux-64 (CTest).
+  - The default env on linux-64 holds the Wine regression tasks; it already has `python` and `gh`. Wine isn't on conda-forge, so:
     - `setup-wine` downloads a **pinned portable Wine tarball** (Kron4ek Wine-Builds, an exact version) into `build/wine`. It checks the archive's sha256 against a value pinned in `pixi.toml`, and is skipped if `build/wine/bin/wine` already exists. It uses only `curl` + `tar`, both present on the Deck and on ubuntu runners.
     - `test-wine` (`depends-on = ["setup-wine"]`) downloads the latest Windows CI artifact with `gh run download`, then runs `run_e2e.py` with `WINE="${WINE:-build/wine/bin/wine}"` and a throwaway `WINEPREFIX` under `build/`.
-    - Usage: `pixi run -e wintest test-wine`. `$WINE` can override the Wine binary; no Proton or Steam path is hard-coded.
+    - Usage: `pixi run test-wine`. `$WINE` can override the Wine binary; no Proton or Steam path is hard-coded.
   - *shortcut: Windows binaries aren't built locally on Linux (MSVC v145 + ClangCL don't run under Wine in any practical way); `test-wine` tests the CI-built artifact. Upgrade with clang-cl + xwin if offline Windows builds are ever needed.*
 - The Windows CI job builds `il_target.exe` with `cl` and runs `pixi run test` natively. That makes this the regression gate for every later phase; `test-wine` is the local check.
 - **Order:** land this phase (pixi + Windows CI + Windows e2e) before Phase 2, so the baseline is green on untouched Windows code.
@@ -146,7 +151,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 ## Phase 5: GitHub workflow `.github/workflows/build.yml`
 The workflow only calls pixi tasks, so CI and local builds stay identical.
 - **Triggers:** push to `master`, pull requests, `workflow_dispatch`, tags `v*`.
-- **Job `windows`** (`windows-latest`):
+- **Job `windows`** (`windows-2025-vs2026`): already delivered by Phase 1b (build, `pixi run test`, and both artifacts). Phase 5 adds only the `v*` tag trigger.
   - Set up MSVC with `ilammy/msvc-dev-cmd`. MSVC isn't on conda, so it comes from the runner.
   - Install pixi with `prefix-dev/setup-pixi` (`cache: true`).
   - `pixi run package`. On win-64 this task:
@@ -193,7 +198,7 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
 2. `pixi run check-deps`: every ELF NEEDs only glibc, `libgcc_s` or our own libs, and every RPATH/RUNPATH starts with `$ORIGIN`.
 3. **Windows:**
    - The CI build of Deploy succeeds and `pixi run test` passes natively.
-   - Locally, `pixi run -e wintest test-wine` passes against the CI artifact. Run it once on the baseline commit and again after each phase.
+   - Locally, `pixi run test-wine` passes against the CI artifact. Run it once on the baseline commit and again after each phase.
    - The zip layout matches the existing `EEex/loader` deploy layout.
 4. **CI:** push a test tag `v0.0.0-test` to a fork; the release gets both archives.
 5. **Symbol resolution on real binaries:** run `pixi run gen-linux-db` against all three games and check the match count is at least 351. Run `tests/layout_check.py` against `baldursgate`.
