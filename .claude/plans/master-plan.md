@@ -91,6 +91,73 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 - The Windows CI job builds `il_target.exe` with `cl` and runs `pixi run test` natively. That makes this the regression gate for every later phase; `test-wine` is the local check.
 - **Order:** land this phase (pixi + Windows CI + Windows e2e) before Phase 2, so the baseline is green on untouched Windows code.
 
+## Phase 1c: Behavioural test suite (the baseline the port is compared against)
+1b proves that one happy path works (EXTERNAL mode, one pattern, the cache). 1c widens that into a suite covering the loader's observable behaviour. The suite runs green on **untouched Windows code**, natively in CI and under Wine on Linux in CI. Phase 3 then runs **the same suite** on native Linux: "the port works" means "the same scenarios pass", minus a short, written list of Windows-only exclusions.
+A detailed `phase-1c.md` is written before implementation, as was done for 1b.
+
+**Ground rules**
+- **No source changes.** Same rule as 1b: the suite tests the code as it is.
+  - A scenario that exposes an existing bug is recorded as a known failure, with an issue note. It isn't fixed here, because fixing it would move the baseline.
+- **Black-box only.** The tests drive the real `InfinityLoader.exe` against stand-in targets. Internal functions (`decodeByteString`, `handlePatternOperations`, …) are `static`, so they are covered through scenarios, not unit tests. Exporting them would be a source change.
+- **Platform-neutral scenarios.**
+  - The test body is a Lua script plus fixture files.
+  - The script records each check in `result.txt`, one line per check: `PASS <name>` / `FAIL <name>: <detail>`.
+  - The Python runner only sets things up and collects results.
+  - The same scenario files must work unchanged on Linux in Phase 3. Only the target binary and the Lua library name differ.
+- **File-based assertions first.** Under Wine the DLL's output never reaches the log (1b finding), so no scenario may rely on DLL log lines. Only scenarios with `skip = ["wine"]` read the log: the expected failures.
+
+**Harness** (grows out of `tests/run_e2e.py`; don't rewrite it)
+- `tests/scenarios/<name>/` holds the scenario's `InfinityLoader.ini`, `.db`, `scripts/`, plus a tiny `scenario.toml`:
+  - which target it runs;
+  - `runs` (1 or 2, for cache checks);
+  - `provider = "Lua52" | "LuaJIT"`. Both build to `LuaProvider.dll`, so the runner copies only the chosen one. The game ships Lua52.
+  - `expect = "pass" | "fail"`:
+    - `"fail"` names the expected `[!]` log line. The runner watches the log until that line appears, then kills the loader.
+    - DLL-side errors wait for a key press by design (`_getch()`, `infinity_loader_dll.cpp:2191`), so "the loader exits" is never required.
+    - These scenarios get a short timeout (about 15 s).
+  - `allow_log`: regexes for `[!]` lines that are expected in this scenario. Every other `[!]` line still fails it.
+  - `skip`: environments it can't run in, e.g. `["wine"]`. This is never a platform allow-list, so Phase 3 runs everything not explicitly skipped.
+- `run_e2e.py` runs every scenario, or one with `-k <name>`, in its own temp dir. It prints a results table, scenario × check. The CI job summary shows that table (`$GITHUB_STEP_SUMMARY`).
+- Each scenario has a 120 s timeout. A failing scenario keeps its temp dir as the CI artifact `e2e-failures`.
+
+**Targets** (`tests/`, next to the existing `il_target.c`, which stays put; MSVC now, GCC in Phase 3)
+- `il_target` (exists): the marker in `.text`, and `&malloc`/`&free`.
+- `il_target_lua52`: Lua 5.2.4 compiled in statically with `/MT`, like the game. The source comes from a pinned lua.org tarball through the 1a/1b `FetchContent`-style download, with sha256.
+  - A `.text` marker table holds:
+    - the address of the global `lua_State*`;
+    - pointers to every `lua_*`/`luaL_*` function that `LuaProvider52` resolves.
+  - The fixture db is **generated** from that list by `tests/gen_lua52_db.py`: one section per `Hardcoded_lua_*`, with `ADD n, READ QWORD`.
+  - The INTERNAL patch site is a few lines of `ml64`: the marker, then `call il_after_lua_init`, a real `E8 rel32`. `writeCallHookProcAfterCall` therefore patches a genuine call, which exercises the AssemblyWriter hook path.
+  - `main` creates the state, calls through the patch site, then runs the game-side Lua the scenario asks for.
+- `il_target_crash`: writes its marker file, then dereferences null.
+
+**Scenarios** (✓ = 1b already has it)
+| Area | Scenarios |
+|---|---|
+| Lua modes | `external` ✓; `internal` (lua52 target: provider pattern linking, `Main.lua` from the patch hook); `replace-internal` (`EarlyMain.lua` early, then `Main.lua` delayed through the patch site) |
+| Patterns | `SINGLE` + cache ✓; `LIST` (multiple hits, `CachedAddresses`); `Operations`: `ADD`, `READ` BYTE/SHORT/DWORD/QWORD, `WRITE` BYTES/…, `PUSH`; `NoCache`; `Unsupported`; `Value`/`Values`; `ExeSwitch` + `ExeSwitchAlias` (global and per-section); `extra_pattern_dbs/*.db`; cache invalidated by a changed exe mtime |
+| Lua API (`EEex_*`) | One scenario per group, with assertions written in Lua: memory (`Read*`/`Write*`/`*String`/`Pointer`, `Malloc`/`Free`, `Memset`/`Memcpy`); bit ops; `ToDecimalString`; `JIT*` (assemble, call, read back); `AllocCodePageInternal`; `Enable`/`DisableCodeProtection`, `SetSegmentProtection`; `GetProcAddress`/`LoadLibrary`/`GetLuaLibraryProc`; registry helpers; `RunWithStack`/`RunWithString`; `IterateRegex`; `SelectFromTables`; `GetImageBase`; `GetPatternMap` + writes through `onPatternMapChanged` |
+| Scripts/files | `ScriptFolder` + `override/` precedence; `EEZipSupport` (a `.zip` in the game dir and in `dlc/` is extracted into `override/`); `LogFile`; `CommandLineArgs` reach the target |
+| Extension DLLs | `EEex_OpenLuaBindings` / `LoadLibrary` of `LuaBindingsCore` and `LuaBindings-v2.7.3.0` against the lua52 target. They load, and a known binding global appears in Lua.
+  - `allow_log` accepts the expected `Binding pattern [...] missing` lines: `InitBindingsInternal` looks up hundreds of engine patterns that the stand-in doesn't have. This is a **load smoke test only**: the game structs can't be tested without the game, which is Phase 4's manual run. |
+| Expected failures (`skip = ["wine"]`: Wine loses DLL log lines) | missing exe (`ExeNames`), a loader-side failure that exits; unknown `LuaPatchMode`, a pattern that isn't found, missing `ScriptFolder`, which are DLL-side and wait for a key press. Each passes once its `[!]` line is in the log. |
+| Crash handler | `il_target_crash` with `AggressiveCrashHandler=1`; the target's CRT can replace the DLL's filter at startup (see `winMainHook`).
+  - Windows: `DumpCrashInfo` writes its two `.dmp` files. Check the files, not the log, because the DLL has detached and nulled its streams by then (`KeepCrtStreamsAttached=0`). Try it under Wine too, and skip it there only if it fails.
+  - Linux (Phase 3): the backtrace appears in the log. |
+
+**CI**
+- The `windows` job runs the whole suite natively, as `pixi run test`.
+- A new **`wine` job** on `ubuntu-latest` (`needs: windows`):
+  - Download the `-test` artifact with `actions/download-artifact`.
+  - `pixi run setup-wine`, then run the suite with `WINE` set.
+  - `tests/test_wine.sh` takes `IL_WINTEST_DIR` so it can skip its `gh` download.
+  - Install Wine's host libraries with `apt`, as a pinned list in the workflow; Kron4ek builds need the system libraries.
+  - Exclusions under Wine are written per scenario (`skip`), never by skipping a failure.
+- Both jobs must be green for a PR. The table in the job summary is the baseline record.
+- Locally, `pixi run test-wine` stays as it is: the latest CI artifact against the local Wine. `test-wine` also gets `-R <origin>`, so `gh` never asks for a default repo.
+
+**Gate:** every scenario passes, or is a recorded known failure, on windows-native and on Wine in CI. Then `sceptical-validator`. Then the Linux port's Phase 2 starts.
+
 ## Phase 2: Portability layer (keeps call-site churn low)
 - New `InfinityLoaderCommon/headers/common/platform_linux.h`, included from `infinity_loader_common_types.h` under `#ifndef _WIN32`. It provides:
   - Types: `TCHAR=char`, `TEXT(x) x`, `DWORD`/`HANDLE`/`HMODULE`, `__int8..64`, empty `__stdcall`/`__cdecl`/`__fastcall`/`__thiscall`, `ERROR_SUCCESS`.
@@ -121,9 +188,13 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 
 **Self-checks (CTest, run in CI):**
 1. INI parser round-trip.
-2. The Phase 1b e2e test, now also run on Linux. It also checks a `Symbol=` lookup and a hook that goes through the AssemblyWriter SysV path.
+2. **The Phase 1c suite, run natively on Linux.** The scenarios are the same, with GCC builds of the targets (`.text` marker via GAS) and `libluajit-5.1.so.2`. Phase 3 adds:
+   - a `Symbol=` scenario;
+   - checks that the `internal`/`replace-internal` hooks go through the AssemblyWriter SysV path.
 
-**Gate:** `sceptical-validator` once the e2e test passes.
+   The crash scenario runs here with its Linux expectation (a backtrace in the log), and so do the `skip = ["wine"]` scenarios. Windows-only exclusion: the console behaviour (attach/detach, hidden console). Every other scenario that differs from the Windows baseline is a port bug.
+
+**Gate:** the Linux suite matches the Windows baseline table (Phase 1c) except for the written exclusions, then `sceptical-validator`.
 
 ## Phase 4: EEex and LuaBindings on the Linux ELF
 - **Generator input:** reuse `Core-Shared-Files/generate_bindings/in/Baldur-v2.7.3.0.h` (see Phase 0). Add `fixup_linux.py` and `packing_linux.txt`, which drops the MSVC RTTI/CRT packs.
@@ -174,6 +245,7 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
   - `scripts/check_linux_deps.sh`
   - `scripts/generate_linux_db.py`
   - `tests/il_target.c`, `tests/fixture/`, `tests/run_e2e.py`, CTest
+  - Phase 1c: `tests/scenarios/<name>/`, `tests/il_target_lua52.c` + its `ml64` patch site, `tests/il_target_crash.c`, `tests/gen_lua52_db.py`. Workflow job `wine`.
   - `EEex-Core-Shared-Files/source/profiler_assembly.S`
   - `.github/workflows/build.yml`
   - `*_generated_linux/` dirs
@@ -194,10 +266,10 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
   - `README.md`
 
 ## Verification
-1. **Linux local** (Steam Deck): `pixi run test`. The e2e test proves preload, shared memory, pattern scan, provider load and the AssemblyWriter SysV call path.
+1. **Linux local** (Steam Deck): `pixi run test` runs the Phase 1c suite natively. It must match the Windows baseline table, apart from the written exclusions.
 2. `pixi run check-deps`: every ELF NEEDs only glibc, `libgcc_s` or our own libs, and every RPATH/RUNPATH starts with `$ORIGIN`.
 3. **Windows:**
-   - The CI build of Deploy succeeds and `pixi run test` passes natively.
+   - The CI build of Deploy succeeds, and the Phase 1c suite passes natively (`windows` job) and under Wine (`wine` job).
    - Locally, `pixi run test-wine` passes against the CI artifact. Run it once on the baseline commit and again after each phase.
    - The zip layout matches the existing `EEex/loader` deploy layout.
 4. **CI:** push a test tag `v0.0.0-test` to a fork; the release gets both archives.
