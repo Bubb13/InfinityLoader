@@ -1,0 +1,13 @@
+dofile("il_check.lua")
+check("load_library_get_proc", function()
+	local h = EEex_LoadLibrary(libname("LuaProvider"))
+	assert(h and h ~= 0, "LoadLibrary failed")
+	assert(EEex_GetProcAddressInternal(h, "InitLuaProvider") ~= 0)
+	assert(EEex_GetProcAddressInternal(h, "IL_E2E_NoSuchExport") == 0)
+end)
+check("lua_library_proc", function()
+	local p = EEex_GetLuaLibraryProc("lua_gettop")
+	assert(p and p ~= 0)
+end)
+
+done()

@@ -1,0 +1,4 @@
+# il_target writes target.txt, then dereferences null. DumpCrashInfo copies the log last, then blocks on a
+# MessageBox, so the runner waits for that copy and kills the loader.
+until = ['file:InfinityLoader_Crash/InfinityLoader_Crash_0.log']
+allow_log = ['Crash detected', 'Crashing thread had Lua state']

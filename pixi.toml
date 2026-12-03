@@ -36,5 +36,5 @@ package = { cmd = "mkdir -p dist && python -m zipfile -c dist/InfinityLoader-win
 ci-prereqs = "python scripts/windows_ci_prereqs.py"
 # Test-only lua51.dll (Deploy doesn't ship one). msvcbuild.bat builds in-tree, so build a copy; skipped while LuaJIT/src is unchanged.
 luajit = { cmd = "rm -rf build/LuaJIT && mkdir -p build/test && cp -r LuaJIT build/LuaJIT && cd build/LuaJIT/src && cmd /c msvcbuild.bat && cp lua51.dll ../../test/", inputs = ["LuaJIT/src/**"], outputs = ["build/test/lua51.dll"] }
-il-target = { cmd = "mkdir -p build/test && cl /nologo /O2 /MT tests/il_target.c /Fobuild/test/il_target.obj /Febuild/test/il_target.exe /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /DYNAMICBASE:NO" }
+il-target = "python tests/build_targets.py"
 test = { cmd = "python tests/run_e2e.py build/stage/EEex/loader build/test", depends-on = ["build", "luajit", "il-target"] }

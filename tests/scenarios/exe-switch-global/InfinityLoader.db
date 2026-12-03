@@ -1,0 +1,14 @@
+[IL_Global]
+ExeSwitch=1
+
+[!ExeSwitch-tgt-IL_Global]
+Pattern=494C2D4532452D4D41524B45522D3100
+
+; The per-section alias applies to the name the global alias produced.
+[IL_Chained]
+ExeSwitch=1
+ExeSwitchAlias=tgt:chained
+
+[!ExeSwitch-chained-IL_Chained]
+Pattern=494C2D4532452D4D41524B45522D3100
+Operations=ADD 24, READ QWORD
