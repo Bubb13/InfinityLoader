@@ -59,6 +59,7 @@ def install_d3dx_headers() -> None:
     print(f"installed D3DX headers into {DXSDK_INCLUDE}")
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    rebuild_zlib(Path(tmp))
-install_d3dx_headers()
+if __name__ == "__main__":  # tests/build_targets.py imports download()
+    with tempfile.TemporaryDirectory() as tmp:
+        rebuild_zlib(Path(tmp))
+    install_d3dx_headers()

@@ -2,7 +2,8 @@
 
 Usage: run_e2e.py <stage_loader_dir> <bin_dir> [-k NAME]
   stage_loader_dir  the staged EEex/loader dir (loader, its DLLs, Lua52/, LuaJIT/, v2.7.3.0/)
-  bin_dir           the test binaries: il_target*, the Lua library, app-local runtime DLLs
+  bin_dir           the test binaries: il_target*, unit_*, the Lua library, app-local runtime DLLs
+  -k NAME           a scenario, or unit/<test>
 Set WINE to run Windows binaries under Wine, IL_E2E_KEEP=1 to keep passing scenario dirs (build/e2e/<name>/).
 
 Each scenario dir gets the top-level files of stage_loader_dir, its scenario.toml `stage_dirs`, bin_dir, the
@@ -146,6 +147,41 @@ def run_scenario(name: str, sc: dict, stage: Path, bin_dir: Path) -> tuple[list[
     return fails, passed
 
 
+def run_unit(name: str, exe: Path, stage: Path, bin_dir: Path) -> tuple[str, str]:
+    # A unit test prints `PASS <check>` / `FAIL <check>: <why>` lines and exits with its FAIL count.
+    d = OUT / "unit"
+    if not d.exists():
+        d.mkdir(parents=True)
+        for src in (stage, bin_dir):  # InfinityLoaderCommon.dll and the runtime DLLs
+            for f in src.iterdir():
+                if f.is_file():
+                    shutil.copy2(f, d)
+    xfail = tomllib.loads(read(TESTS / "unit" / "xfail.toml")).get(name, {})
+    try:
+        p = subprocess.run(([WINE] if WINE else []) + [str(d / exe.name)], cwd=d, capture_output=True,
+                           text=True, errors="replace", timeout=120)
+        out, code = p.stdout + p.stderr, p.returncode
+    except subprocess.TimeoutExpired as e:
+        out, code = str(e.stdout or ""), "timeout"
+    fails, xfails, xpasses, passed = [], [], [], 0
+    for line in out.splitlines():
+        status, _, rest = line.partition(" ")
+        check = rest.split(":", 1)[0]
+        note = xfail.get(check, {}).get(ENV)
+        if status == "PASS":
+            passed += 1
+            if note:
+                xpasses.append(f"XPASS {check}")
+        elif status == "FAIL":
+            (xfails if note else fails).append(rest + (f" [xfail: {note}]" if note else ""))
+    if code != len(fails) + len(xfails):
+        fails.append(f"exit code {code} after {len(fails) + len(xfails)} FAIL lines (crashed?)")
+    status = "FAIL" if fails else "XPASS" if xpasses else "XFAIL" if xfails else "PASS"
+    if status != "PASS":
+        print(out)
+    return status, "; ".join([f"{passed} checks", *fails, *xpasses, *xfails])
+
+
 def report(rows: list[tuple[str, str, str]]) -> None:
     width = max(len(r[0]) for r in rows)
     for name, status, detail in rows:
@@ -163,12 +199,21 @@ def main() -> None:
     ap.add_argument("-k", dest="only", help="run only this scenario")
     args = ap.parse_args()
     names = sorted(p.parent.name for p in SCENARIOS.glob("*/scenario.toml"))
+    units = {f"unit/{p.stem.removeprefix('unit_')}": p for p in sorted(args.bin.glob("unit_*"))
+             if p.suffix in ("", ".exe")}
     if args.only:
-        if args.only not in names:
-            sys.exit(f"no scenario {args.only!r}; have: {', '.join(names)}")
-        names = [args.only]
+        if args.only not in names + list(units):
+            sys.exit(f"no scenario {args.only!r}; have: {', '.join(list(units) + names)}")
+        names = [n for n in names if n == args.only]
+        units = {n: p for n, p in units.items() if n == args.only}
 
     rows, bad = [], False
+    shutil.rmtree(OUT / "unit", ignore_errors=True)
+    for name, exe in units.items():
+        print(f"--- {name}", flush=True)
+        status, detail = run_unit(name.removeprefix("unit/"), exe, args.stage, args.bin)
+        bad |= status in ("FAIL", "XPASS")
+        rows.append((name, status, detail))
     for name in names:
         sc = DEFAULTS | tomllib.loads(read(SCENARIOS / name / "scenario.toml"))
         if ENV in sc["skip"]:

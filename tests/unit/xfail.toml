@@ -1,0 +1,5 @@
+# Expected unit-test failures on untouched code: [<test>] <check> = { <env> = "note" }, env windows/wine/linux.
+# Strict: a listed check that passes fails the run (XPASS), so remove the entry once it's fixed.
+
+[ini_util]
+op_write_bytes_bad_hex_fails = { windows = "WRITE BYTES with bad hex logs the error but returns success (ini_util.cpp handlePatternOperations: `return true` without `result = false`)", wine = "same as windows" }
