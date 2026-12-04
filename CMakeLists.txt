@@ -165,3 +165,9 @@ add_test(NAME check_deps_rejects_foreign COMMAND bash -c
 	"d=$(mktemp -d) && cp \"$0\" \"$d\" && bash \"$1\" \"$d\"; r=$?; rm -rf \"$d\"; exit $r"
 	${CMAKE_COMMAND} ${IL}/scripts/check_linux_deps.sh)
 set_tests_properties(check_deps_rejects_foreign PROPERTIES WILL_FAIL TRUE)
+
+# The Win32 stand-ins in platform_linux.h; on Windows build_targets.py builds the same file against the real Win32.
+add_executable(unit_platform ${IL}/tests/unit/platform_test.cpp)
+target_include_directories(unit_platform PRIVATE ${IL_COMMON_INCLUDES} ${IL}/tests/unit)
+target_link_libraries(unit_platform PRIVATE dl) # glibc 2.28 keeps dlopen in libdl
+add_test(NAME unit_platform COMMAND unit_platform)
