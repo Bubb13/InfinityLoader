@@ -9,6 +9,7 @@ on:
 jobs:
   windows:
     runs-on: windows-2025-vs2026 # VS 2026: the vcxproj files use toolset v145
+    timeout-minutes: 30 # a normal run takes ~7 min; GitHub's default is 6 h
     steps:
       - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
@@ -30,6 +31,8 @@ jobs:
       # bindings scenarios), and the crash handler, which Windows never calls while a debugger is attached.
       - name: Coverage
         continue-on-error: true
+        # The suite takes ~30 s here; OpenCppCoverage (--cover_children) has hung after it, waiting on a child.
+        timeout-minutes: 5
         shell: pwsh
         run: |
           Remove-Item Env:GITHUB_STEP_SUMMARY # the gating run above already wrote the results table
@@ -86,6 +89,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: prefix-dev/setup-pixi@v0.11.3
@@ -97,6 +101,7 @@ jobs:
   wine:
     needs: windows
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
