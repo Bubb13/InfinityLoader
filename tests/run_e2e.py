@@ -152,7 +152,8 @@ def run_unit(name: str, exe: Path, stage: Path, bin_dir: Path) -> tuple[str, str
     d = OUT / "unit"
     if not d.exists():
         d.mkdir(parents=True)
-        for src in (stage, bin_dir):  # InfinityLoaderCommon.dll and the runtime DLLs
+        # InfinityLoaderCommon.dll, InfinityLoaderUtil.dll and the LuaProvider.dll it imports, the runtime DLLs
+        for src in (stage, stage / "Lua52", bin_dir):
             for f in src.iterdir():
                 if f.is_file():
                     shutil.copy2(f, d)
