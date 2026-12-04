@@ -55,7 +55,7 @@ def main() -> None:
            "/D_CRT_SECURE_NO_WARNINGS", *(f"/I{ROOT / i}" for i in inc), test,
            f"/Fe{OUT / ('unit_' + test.stem.removesuffix('_test') + '.exe')}",
            "/link", "/DEBUG", *(ROOT / "x64" / "Release" / f"{lib}.lib" for lib in ("InfinityLoaderCommon", "InfinityLoaderUtil")),
-           "version.lib", crt="/MD", opt="/Od")  # Util and version.lib: loader_test links InfinityLoader.exe's code
+           "version.lib", "user32.lib", crt="/MD", opt="/Od")  # Util, version, user32: loader_test links InfinityLoader.exe's code
 
 
 if __name__ == "__main__":
