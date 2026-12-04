@@ -159,6 +159,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 **Gate:** every scenario passes, or is a recorded known failure, on windows-native and on Wine in CI. Then `sceptical-validator`. Then the Linux port's Phase 2 starts.
 
 ## Phase 2: Portability layer (keeps call-site churn low)
+**Detailed plan: [phase-2.md](phase-2.md). Where it disagrees with this sketch, phase-2.md wins.** It includes `platform_linux.h` from `dll_api.h`, makes the MSVC keywords CMake definitions, uses a `PATH_SEP` macro instead of `std::filesystem` joins, trims the shim list to what shared code calls, pulls `getWriteableDirectory`/unzip writing into Phase 2, defers the `.def` replacement, and adds a minimal `linux` CI job. Nothing links after Phase 2; its gate is a compile check plus a portable shim unit test.
 - New `InfinityLoaderCommon/headers/common/platform_linux.h`, included from `infinity_loader_common_types.h` under `#ifndef _WIN32`. It provides:
   - Types: `TCHAR=char`, `TEXT(x) x`, `DWORD`/`HANDLE`/`HMODULE`, `__int8..64`, empty `__stdcall`/`__cdecl`/`__fastcall`/`__thiscall`, `ERROR_SUCCESS`.
   - CRT shims: `_countof`, `strcpy_s`, `strncpy_s`, `memcpy_s`, `_vsnprintf_s`, `_stricmp`.
@@ -185,6 +186,8 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 | Function tables | `RtlAddFunctionTable`/`RtlLookupFunctionEntry` Lua exports (`infinity_loader_dll.cpp:846,856`) | Return "unsupported" on Linux. *shortcut: JIT'd hooks have no unwind info; add `__register_frame` if exceptions must cross hooks.* |
 | AssemblyWriter | `InfinityLoaderCommon/.../assembly_writer.cpp:44-173` | A SysV branch: argument registers rdi, rsi, rdx, rcx, r8, r9; no shadow space; rsi and rdi added to the volatile set. This also covers callers such as `writeCallHookProcAfterCall` (`infinity_loader_dll.cpp:1934-1958`). |
 | Lua providers | `LuaProvider52/.../lua_provider.cpp:47-90`, `LuaJITProvider/.../lua_provider.cpp` | Covered by the shims. Check `lua_implementation_x64.h` struct copies against the Linux Lua 5.2 build (`errorJmp` is a `jmp_buf` wrapper). |
+
+**Handoff from Phase 2** (details: [phase-2.md](phase-2.md) step 9): the INI reader provides `GetPrivateProfileString`/`WritePrivateProfileString`/`GetPrivateProfileSectionNames` under their Win32 names (`template_functions.h` calls them directly); on Linux a `HANDLE` holds an fd; `InitBindings`/`OpenBindings` need `extern "C"` once they are `dlsym`'d; Phase 2's residual compile errors are this phase's entry list.
 
 **Self-checks (CTest, run in CI):**
 1. The 1c unit tests (`tests/unit/`), including the INI golden table (`tests/unit/ini_test.cpp`) that the portable reader must match, and a SysV expectation next to the Win64 bytes in `assembly_writer_test`.
