@@ -54,7 +54,8 @@ def main() -> None:
         cl("/Zi", "/std:c++20", "/permissive-", "/EHsc", "/DUNICODE", "/D_UNICODE", "/DSHARED_MEMORY_DLL_HOST",
            "/D_CRT_SECURE_NO_WARNINGS", *(f"/I{ROOT / i}" for i in inc), test,
            f"/Fe{OUT / ('unit_' + test.stem.removesuffix('_test') + '.exe')}",
-           "/link", "/DEBUG", ROOT / "x64" / "Release" / "InfinityLoaderCommon.lib", crt="/MD", opt="/Od")
+           "/link", "/DEBUG", *(ROOT / "x64" / "Release" / f"{lib}.lib" for lib in ("InfinityLoaderCommon", "InfinityLoaderUtil")),
+           "version.lib", crt="/MD", opt="/Od")  # Util and version.lib: loader_test links InfinityLoader.exe's code
 
 
 if __name__ == "__main__":
