@@ -9,6 +9,23 @@
 
 #define U(p) ((unsigned long long)(uintptr_t)(p))
 
+// The patch sites the winmain-hook scenario hooks: il_patch_site.asm (WinMain) and il_log_site.asm (the log call).
+uint64_t il_patch_site(void);
+void il_log_site(FILE* stream, const char* format, const char* level, const char* message);
+
+uint64_t il_after_lua_init(void) {
+	return 12345; // the hook must hand this back to il_patch_site's caller untouched (rax)
+}
+
+// What the game's log call would do. Once the loader redirects the call, this never runs.
+void il_log(FILE* stream, const char* format, const char* level, const char* message) {
+	FILE* f = fopen("target_log.txt", "a");
+	if (f) {
+		fprintf(f, format, level, message);
+		fclose(f);
+	}
+}
+
 #pragma section(".text", read, execute)
 // Offsets are part of the scenarios' Operations: magic 0, m 16, f 24, neg8 32, neg16 34, disp 36,
 // write_slot 40, bytes_slot 44. The first 32 bytes are _base/il_target.ini's Hardcoded_malloc/free.
@@ -29,6 +46,9 @@ __declspec(allocate(".text")) const struct { char magic[16]; uint64_t index; }
 static const char il_list_rdata[16] = "IL-E2E-LIST-1";
 
 int main(int argc, char* argv[]) {
+	const uint64_t winmainRet = il_patch_site();
+	il_log_site(stderr, "%s: %s\n", "INFO", "IL-E2E-SDL-LOG");
+
 	// Written after the loader resumed us, so it also proves the process ran on normally.
 	FILE* out = fopen("target.txt", "w");
 	if (!out) return 1;
@@ -40,7 +60,7 @@ int main(int argc, char* argv[]) {
 	fprintf(out, "write_slot %u\nbytes_slot %02x%02x%02x%02x\n",
 		*(const volatile uint32_t*)&il_marker.write_slot, bytes[0], bytes[1], bytes[2], bytes[3]);
 	for (int i = 0; i < 3; ++i) fprintf(out, "list%d %llu\n", i + 1, U(&il_list[i]));
-	fprintf(out, "list_rdata %llu\n", U(il_list_rdata));
+	fprintf(out, "list_rdata %llu\nwinmain_ret %llu\n", U(il_list_rdata), (unsigned long long)winmainRet);
 	for (int i = 1; i < argc; ++i) fprintf(out, "arg%d %s\n", i, argv[i]);
 	if (fclose(out)) return 1;
 

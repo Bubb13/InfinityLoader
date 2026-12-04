@@ -1,1 +1,2 @@
-# il_target, EXTERNAL mode, LuaJIT: all defaults
+# jit_errors feeds bad assembly on purpose.
+allow_log = ['JIT\(\) - AsmJit failed', 'JITGetSize\(\) - AsmJit failed']

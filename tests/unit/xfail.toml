@@ -3,6 +3,7 @@
 
 [ini_util]
 op_write_bytes_bad_hex_fails = { windows = "WRITE BYTES with bad hex logs the error but returns success (ini_util.cpp handlePatternOperations: `return true` without `result = false`)", wine = "same as windows" }
+list_stays_in_section = { windows = "the LIST rescan passes the full sectionSize from each later start, so it finds matches past the section (ini_util.cpp:662)", wine = "same as windows" }
 find_stays_in_section = { windows = "findByteList bounds the start of a match, not its end, so it reads past the section (ini_util.cpp:169)", wine = "same as windows" }
 
 [ini]

@@ -39,6 +39,27 @@ check("microseconds", function()
 	repeat until EEex_GetMicroseconds() > t0 or os.clock() - c0 > 1
 	assert(EEex_GetMicroseconds() > t0)
 end)
+check("iterate_regex_stop_and_empty_group", function()
+	local n = 0
+	EEex_IterateRegex("a1b2c3", "([0-9])(x?)", function(pos, endPos, str, groups)
+		n = n + 1
+		assert(groups[1] and groups[2] == nil)
+		return n == 2 -- true stops the iteration
+	end)
+	assert(n == 2)
+end)
+check("select_from_tables_errors", function()
+	assert(not pcall(EEex_SelectFromTables, 1, 2))
+	assert(not pcall(EEex_SelectFromTables, "x", 1, {}))
+	assert(not pcall(EEex_SelectFromTables, 1, 1, "x"))
+	local a, b = EEex_SelectFromTables(1, -1, { 1, 2 })
+	assert(a == 1 and b == 2)
+end)
+check("callback_errors_are_contained", function()
+	EEex_RunWithStack(16, function() error("il_stack_error") end)
+	EEex_RunWithString("abc", function() error("il_string_error") end)
+	EEex_IterateRegex("a1", "[0-9]", function() error("il_regex_error") end)
+end)
 check("process_thread_queue", function() EEex_ProcessThreadQueue() end)
 
 done()

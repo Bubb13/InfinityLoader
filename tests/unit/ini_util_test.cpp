@@ -4,6 +4,8 @@
 #include "unit.h"
 
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 // protection_util.cpp needs a live shared state. The ops tests only count the calls.
@@ -101,11 +103,85 @@ static void testOperations() {
 	a = base + 19; CHECK("op_write_bytes_bad_hex_fails", !ops(TEXT("WRITE BYTES ZZ"), a));
 }
 
+static const char PATTERNS[] =
+	"[Value]\nValue=4096\n"
+	"[Values]\nType=LIST\nValues=1,2,3\n"
+	"[BadType]\nType=MAP\nPattern=CAFE\n"
+	"[BadHex]\nPattern=CAFG\n"
+	"[Missing]\nPattern=FFFFFFFF\n"
+	"[Single]\nPattern=CAFE\nOperations=ADD 2\n"
+	"[List]\nType=LIST\nPattern=DEC0AD0B\n"
+	"[Cached]\nCachedAddress=1234\nPattern=FFFFFFFF\n"
+	"[CachedList]\nType=LIST\nCachedAddresses=5,6\nPattern=FFFFFFFF\n"
+	"[NoCache]\nNoCache=1\nCachedAddress=1234\nPattern=CAFE\n"
+	"[Unsupported]\nUnsupported=1\nPattern=FFFFFFFF\n"
+	"[Switch]\nExeSwitch=1\nExeSwitchAlias=game.exe:g\n"
+	"[!ExeSwitch-g-Switch]\nValue=77\n"
+	"[BadAlias]\nExeSwitch=1\nExeSwitchAlias=nocolon\n";
+
+static std::vector<uintptr_t> listOf(PatternValueHandle h) {
+	std::vector<uintptr_t> out;
+	sharedState.IteratePatternList(h, [&](uintptr_t a) { out.push_back(a); return false; });
+	return out;
+}
+
+// findINICategoryPattern end to end, against a fake 64-byte .text and an INI of the cases the loader reads.
+static void testFindPattern() {
+	HANDLE mappedMemoryHandle;
+	SharedStateMappedMemory mappedMemory;
+	if (CreateMappedMemory(mappedMemoryHandle, mappedMemory) || CreateSharedState(mappedMemory, sharedState)) {
+		CHECK("create_shared_state", false);
+		return;
+	}
+	exeNameForPatterns = TEXT("game.exe");
+
+	// The section is text[0..64). The LIST magic sits at 8 and 40, and once more at 70: outside the section,
+	// but inside text, so an over-read finds it without leaving the buffer.
+	static unsigned char text[128] = {};
+	for (const int at : { 8, 40, 70 }) std::memcpy(text + at, "\xDE\xC0\xAD\x0B", 4);
+	text[20] = 0xCA;
+	text[21] = 0xFE;
+	const uintptr_t base = (uintptr_t)text;
+
+	const String ini = std::filesystem::absolute(TEXT("il_patterns.ini")).native();
+	std::ofstream(std::filesystem::path(ini), std::ios::binary) << PATTERNS;
+	auto find = [&](const TCHAR* name, PatternValueHandle& h) { return findINICategoryPattern(text, 64, ini, name, h); };
+	PatternValueHandle h = nullptr;
+
+	CHECK("pattern_value", find(TEXT("Value"), h) == 0 && sharedState.GetSinglePatternValue(h) == 4096);
+	CHECK("pattern_values", find(TEXT("Values"), h) == 0 && (listOf(h) == std::vector<uintptr_t>{ 1, 2, 3 }));
+	CHECK("pattern_bad_type", find(TEXT("BadType"), h) != 0);
+	CHECK("pattern_bad_hex", find(TEXT("BadHex"), h) != 0);
+	CHECK("pattern_missing", find(TEXT("Missing"), h) != 0);
+	CHECK("pattern_unsupported", find(TEXT("Unsupported"), h) == 0
+		&& sharedState.GetPatternValue(TEXT("Unsupported"), h) == PatternValueType::INVALID);
+	CHECK("pattern_exe_switch_alias", find(TEXT("Switch"), h) == 0 && sharedState.GetSinglePatternValue(h) == 77);
+	CHECK("pattern_bad_alias", find(TEXT("BadAlias"), h) != 0);
+
+	attemptUseCached = false;
+	uintptr_t cached = 0;
+	CHECK("pattern_single_ops", find(TEXT("Single"), h) == 0 && sharedState.GetSinglePatternValue(h) == base + 22);
+	CHECK("pattern_single_cached", !GetINIUIntPtrDef(ini, TEXT("Single"), TEXT("CachedAddress"), 0, cached)
+		&& cached == base + 22);
+	CHECK("pattern_list_found", find(TEXT("List"), h) == 0 && !listOf(h).empty() && listOf(h)[0] == base + 8);
+	CHECK("list_stays_in_section", (listOf(h) == std::vector<uintptr_t>{ base + 8, base + 40 }));
+	String cachedList;
+	CHECK("pattern_list_cached", !GetINIStrDef(ini, TEXT("List"), TEXT("CachedAddresses"), TEXT(""), cachedList)
+		&& cachedList.starts_with(UIntPtrToDecStr(base + 8) + TEXT(",")));
+
+	attemptUseCached = true;
+	CHECK("pattern_from_cache", find(TEXT("Cached"), h) == 0 && sharedState.GetSinglePatternValue(h) == 1234);
+	CHECK("pattern_list_from_cache", find(TEXT("CachedList"), h) == 0 && (listOf(h) == std::vector<uintptr_t>{ 5, 6 }));
+	CHECK("pattern_no_cache", find(TEXT("NoCache"), h) == 0 && sharedState.GetSinglePatternValue(h) == base + 20
+		&& !GetINIUIntPtrDef(ini, TEXT("NoCache"), TEXT("CachedAddress"), 0, cached) && cached == 1234);
+}
+
 static void all() {
 	testDecode();
 	testFind();
 	testAlias();
 	testOperations();
+	testFindPattern();
 }
 
 UNIT_MAIN(all)

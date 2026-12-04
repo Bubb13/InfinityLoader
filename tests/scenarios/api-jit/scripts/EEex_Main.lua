@@ -34,6 +34,28 @@ check("code_protection", function()
 	EEex_SetSegmentProtection(".text", 0x20) -- PAGE_EXECUTE_READ
 	assert(EEex_ReadU8(marker + 15) == 0)
 end)
+check("jit_label_metadata", function()
+	local code, meta = EEex_JIT("nop\nil_label:\nret\n")
+	assert(code and meta.labelAddresses.il_label == code + 1)
+end)
+check("jit_at_relocates", function()
+	local page = assert(EEex_AllocCodePageInternal())
+	local calls = 0
+	local meta = EEex_JITAtInternal(page, function()
+		calls = calls + 1
+		if calls == 1 then return page + 64 end -- move once, then keep
+	end, "il_at_label:\nret\n")
+	assert(calls == 2 and meta.labelAddresses.il_at_label == page + 64)
+end)
+check("jit_errors", function()
+	assert(EEex_JIT("il_not_an_instruction\n") == nil)
+	assert(EEex_JITGetSize(0, "il_not_an_instruction\n") == nil)
+	local parseErr = EEex_JITAtInternal(0, function() end, "il_not_an_instruction\n")
+	assert(parseErr.errorType == 0 and parseErr.errorMessage)
+	local page = assert(EEex_AllocCodePageInternal())
+	local checkErr = EEex_JITAtInternal(page, function() error("il_check_error") end, "ret\n")
+	assert(checkErr.errorType == 1 and checkErr.errorMessage:find("il_check_error"), tostring(checkErr.errorMessage))
+end)
 expect("image_base", EEex_GetImageBase())
 
 done()
