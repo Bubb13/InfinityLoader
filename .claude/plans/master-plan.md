@@ -170,6 +170,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 - Hardcoded backslashes (`file_util.cpp:310-328`, `extra_pattern_dbs\\*.db`) become `std::filesystem::path` operators. `_wfopen`→`fopen`.
 
 ## Phase 3: Non-1:1 Linux implementations (`#else` branches in place)
+**Detailed plan: [phase-3.md](phase-3.md). Where it disagrees with this sketch, phase-3.md wins.** It enters the DLL through an LD_PRELOAD interposer of `__libc_start_main` (not a constructor), preloads `./libInfinityLoaderDLL.so` (game paths have spaces), reads sections and `.symtab` from `/proc/self/exe`, doesn't cache values outside the image, tries LuaBindings with a stop rule, and adds non-gating gcov coverage.
 | Area | File(s) | Linux replacement |
 |---|---|---|
 | Launch and inject | `InfinityLoader/source/InfinityLoader/infinity_loader.cpp` | Set up shared state, `fork`, then `execv` the game with `LD_PRELOAD=<dir>/libInfinityLoaderDLL.so` and `IL_SHARED_FD=<fd>`; the parent waits with `waitpid`. Skip the msvcp version check and the Wine detection. |
@@ -179,7 +180,6 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 | AllocateNear | `infinity_loader_common.cpp:781` | `mmap` with hint addresses within ±2 GB of the image, using `MAP_FIXED_NOREPLACE`. |
 | Pattern cache | `ini_util.cpp` (`CachedAddress(es)`) | On Linux, store addresses relative to the image base, because a PIE loads at a different base each run. The Windows format is unchanged. |
 | `Symbol=` key | `ini_util.cpp` (pattern section parsing, ~:504-710) | A new key that resolves from a `.symtab` map built once from `/proc/self/exe` (`Elf64_Shdr`/`Elf64_Sym` + `abi::__cxa_demangle`). It applies before `Operations=`, so existing `ADD`/`READ` operations still compose with it. |
-| ExeNames | the shipped Linux `InfinityLoader.ini` | `baldursgate,baldursgateii,icewinddale` |
 | INI files | `infinity_loader_common.cpp:627-701` (the `GetINI*`/`SetINI*` wrappers), `infinity_loader_dll.cpp:199` | A small portable INI reader/writer behind the existing wrappers: case-insensitive keys, `;` comments, section names, write-back. Windows keeps the Win32 profile API. |
 | Console | `infinity_loader.cpp` (hide/show console), `infinity_loader_dll.cpp:1313,1359`, `infinity_loader_common.cpp:447-499` | No-ops; stdio is inherited. `_getch` → `getchar`. |
 | Crash handler | `InfinityLoaderUtil/.../crash_handler.cpp`, the `__try` blocks | `sigaction` for SEGV/BUS/ILL/FPE, then `backtrace_symbols_fd` into the log. `DumpCrashInfo` takes a `void*` context. No minidump. |
@@ -208,6 +208,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
   - stops rewriting hidden struct-return pointers as explicit arguments (`engine_lua_wrappers.txt` gets a Linux variant where needed).
   Add `RUN_GENERATE_HEADER.sh` next to each `.bat`.
 - **Generated output:** goes into sibling `*_generated_linux` dirs inside the existing projects (for example `LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux/`). CMake picks the Linux dirs; the vcxproj is untouched.
+- **ExeNames:** the shipped Linux `InfinityLoader.ini` (EEex repo) gets `ExeNames=baldursgate,baldursgateii,icewinddale`; this repo ships no INI (moved from Phase 3).
 - **Prelude:** guard `<d3dx9.h>` and `<mbstring.h>` (`prelude_eeex.txt`) with `#ifdef _WIN32`. Re-check the `CGameSprite::MakeLocal` reimplementation for `long`.
 - **EEex-Core-Shared-Files Linux branches:**
   - `profiler_assembly.asm` → a new `profiler_assembly.S` in GAS that saves the SysV volatile set. `profiler.cpp:388` reads `rdi`.
@@ -277,4 +278,4 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
    - The zip layout matches the existing `EEex/loader` deploy layout.
 4. **CI:** push a test tag `v0.0.0-test` to a fork; the release gets both archives.
 5. **Symbol resolution on real binaries:** run `pixi run gen-linux-db` against all three games and check the match count is at least 351. Run `tests/layout_check.py` against `baldursgate`.
-6. **Game:** run the loader from `/mnt/modbox/games/bgee/game` (GOG). For IWD:EE, set Steam launch options to `<dir>/InfinityLoader %command%`. Before testing, back up the installed Windows `infinityloader.ini`/`.db`; the Linux files go next to them under the Linux names. EEex should load, `EEex_` Lua globals should exist, and the log should be free of errors. A full EEex run also needs the EEex-repo SysV port of the Lua hooks.
+6. **Game:** run the loader from `/mnt/modbox/games/bgee/game` (GOG). For IWD:EE, set Steam launch options to `<dir>/InfinityLoader %command%`. Before testing, back up the installed Windows `infinityloader.ini`/`.db`. Modded installs sit on a case-insensitive partition, so Windows and Linux share one `InfinityLoader.ini`/`.db`: Linux keeps its cache under its own keys (`CachedOffset(s)`, `CachedLinuxExeTime`), and Windows ignores `Symbol=` (phase-3.md). EEex should load, `EEex_` Lua globals should exist, and the log should be free of errors. A full EEex run also needs the EEex-repo SysV port of the Lua hooks.
