@@ -42,30 +42,22 @@ jobs:
             --excluded_sources "$root\InfinityLoaderUtil\source\InfinityLoaderUtil\crash_handler.cpp" `
             --export_type cobertura:build/coverage.xml --export_type html:build/coverage `
             -- pixi run python tests/run_e2e.py build/stage/EEex/loader build/test
+      # One copy of each module per scenario dir: name the packages by file name, so ReportGenerator merges the copies.
       - name: Coverage summary
         if: hashFiles('build/coverage.xml') != ''
         continue-on-error: true
-        shell: python
-        run: |
-          import collections, ntpath, os, xml.etree.ElementTree as ET
-          # A line counts as covered if any copy of its module (one per scenario dir) ran it.
-          lines = collections.defaultdict(dict)  # (module, file) -> line -> covered
-          for p in ET.parse("build/coverage.xml").iter("package"):
-              for c in p.iter("class"):
-                  seen = lines[ntpath.basename(p.get("name")), c.get("filename")]
-                  for l in c.iter("line"):
-                      seen[l.get("number")] = seen.get(l.get("number"), False) or l.get("hits") != "0"
-          def rate(groups):
-              hit, total = sum(sum(g.values()) for g in groups), sum(len(g) for g in groups)
-              return f"{hit / total * 100:.1f}% ({hit}/{total})"
-          by_file = collections.defaultdict(dict)  # the total counts a source shared by two modules once
-          for (_, f), seen in lines.items():
-              for n, covered in seen.items():
-                  by_file[f][n] = by_file[f].get(n, False) or covered
-          rows = [f"| {m} | {rate([g for (mm, _), g in lines.items() if mm == m])} |" for m in sorted({m for m, _ in lines})]
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("### Line coverage (not a gate)\n\n| Module | Lines |\n|---|---|\n" + "\n".join(rows)
-                      + f"\n| **total** | {rate(by_file.values())} |\n")
+        shell: pwsh
+        run: (Get-Content build/coverage.xml -Raw) -replace '(<package name=")[^"]*\\', '$1' | Set-Content build/coverage.xml
+      - uses: danielpalme/ReportGenerator-GitHub-Action@5.6.2
+        if: hashFiles('build/coverage.xml') != ''
+        continue-on-error: true
+        with:
+          reports: build/coverage.xml
+          targetdir: build/coverage-summary
+          reporttypes: MarkdownSummaryGithub
+      - if: hashFiles('build/coverage-summary/SummaryGithub.md') != ''
+        shell: pwsh
+        run: Get-Content build/coverage-summary/SummaryGithub.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
         if: always() && hashFiles('build/coverage.xml') != ''
         with:
