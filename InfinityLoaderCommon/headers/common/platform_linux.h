@@ -18,7 +18,6 @@
 #include <limits>
 #include <list>
 #include <sstream>
-#include <string>
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -142,7 +141,7 @@ inline DWORD GetModuleFileName(HMODULE module, char* buffer, DWORD size) {
 
 // shortcut: doesn't block, so Pause=1 doesn't pause; Phase 3's console row decides
 inline int MessageBoxA(HWND, const char* text, const char* caption, UINT) {
-	fputs((std::string("[") + caption + "] " + text + "\n").c_str(), stderr);
+	fprintf(stderr, "[%s] %s\n", caption ? caption : "", text ? text : ""); // Win32 takes NULL for both
 	return IDOK;
 }
 #define MessageBox MessageBoxA
