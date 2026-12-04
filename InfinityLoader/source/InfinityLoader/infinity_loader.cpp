@@ -5,6 +5,14 @@
 #include "infinity_loader_common_api.h"
 #include "infinity_loader_util_api.h"
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <vector>
+#include <wordexp.h>
+#endif
+
 /////////////
 // Globals //
 /////////////
@@ -20,6 +28,8 @@ StringA workingFolderA;
 // Code //
 //////////
 
+// Windows: the console, a suspended child patched to load the DLL, and the msvcp140 version check
+#ifdef _WIN32
 static bool inheritedConsole() {
 	HWND consoleWnd = GetConsoleWindow();
 	DWORD dwProcessId;
@@ -488,6 +498,67 @@ static bool checkVersion(const std::array<DWORD, N>& targetVersion, const std::a
 	return true;
 }
 
+#else
+static DWORD startGame() {
+
+	String sCommandLineArgs{};
+	TryRetErr( GetINIStrDef(iniPath, TEXT("General"), TEXT("CommandLineArgs"), TEXT(""), sCommandLineArgs) )
+	TryRetErr( GetINIBoolDef(iniPath, TEXT("General"), TEXT("Pause"), false, pause()) )
+
+	if (debug()) {
+		FPrint("[?][InfinityLoader.exe] startGame() - sCommandLineArgs: \"%s\"\n", sCommandLineArgs.c_str());
+	}
+
+	// shortcut: wordexp() also expands $VAR, ~ and globs, which Windows doesn't; quote them if one ever matters
+	wordexp_t words;
+	if (const int error = wordexp(sCommandLineArgs.c_str(), &words, WRDE_NOCMD)) {
+		FPrint("[!][InfinityLoader.exe] startGame() - wordexp() failed (%d) on CommandLineArgs \"%s\"\n", error, sCommandLineArgs.c_str());
+		return error;
+	}
+	std::vector<char*> argv{ exeName.data() };
+	argv.insert(argv.end(), words.we_wordv, words.we_wordv + words.we_wordc);
+	argv.push_back(nullptr);
+
+	// The DLL's __libc_start_main maps the shared memory from this fd and drops both variables again. Relative
+	// to the game dir (the cwd): LD_PRELOAD splits on spaces, and game paths have them.
+	setenv("IL_SHARED_FD", std::to_string(reinterpret_cast<intptr_t>(mappedMemoryHandle())).c_str(), 1);
+	const char *const oldPreload = getenv("LD_PRELOAD");
+	setenv("LD_PRELOAD", (StringA{ "./libInfinityLoaderDLL.so" } + (oldPreload && *oldPreload ? ":" : "") + (oldPreload ? oldPreload : "")).c_str(), 1);
+
+	const pid_t parent = getpid();
+	const pid_t child = fork();
+
+	if (child == 0) {
+		prctl(PR_SET_PDEATHSIG, SIGKILL); // The job object's stand-in: the game dies with the loader
+		if (getppid() != parent) {
+			_exit(1); // The loader died before prctl()
+		}
+		execv(exePath.c_str(), argv.data());
+		FPrint("[!][InfinityLoader.exe] startGame() - execv() failed (%d) attempting to start \"%s\"\n", errno, exePath.c_str());
+		_exit(127);
+	}
+
+	wordfree(&words);
+
+	if (child == -1) {
+		const DWORD lastError = errno;
+		FPrint("[!][InfinityLoader.exe] startGame() - fork() failed (%d)\n", lastError);
+		return lastError;
+	}
+
+	int status;
+	while (waitpid(child, &status, 0) == -1) {
+		if (errno != EINTR) {
+			const DWORD lastError = errno;
+			FPrint("[!][InfinityLoader.exe] startGame() - waitpid() failed (%d)\n", lastError);
+			return lastError;
+		}
+	}
+
+	return ERROR_SUCCESS;
+}
+#endif
+
 ////////////////////
 // Initialization //
 ////////////////////
@@ -520,6 +591,12 @@ static DWORD checkAutoRedirectToFile() {
 		return ERROR_SUCCESS; // Don't prevent the game from launching just because the log couldn't be opened
 	}
 
+#ifndef _WIN32
+	const int fd = static_cast<int>(reinterpret_cast<intptr_t>(hFile));
+	dup2(fd, STDOUT_FILENO); // The game inherits both
+	dup2(fd, STDERR_FILENO);
+	close(fd);
+#else
 	if (!SetStdHandle(STD_OUTPUT_HANDLE, hFile)) {
 		MessageBoxFormat(TEXT("InfinityLoader.exe"), MB_ICONWARNING,
 			TEXT("SetStdHandle() failed (%d); unable to redirect STD_OUTPUT_HANDLE to log file \"%s\""),
@@ -537,9 +614,11 @@ static DWORD checkAutoRedirectToFile() {
 	}
 
 	BindCrtStreamsToOSHandles();
+#endif
 	return ERROR_SUCCESS;
 }
 
+#ifdef _WIN32
 static bool isRunningUnderWine() {
 
 	const HMODULE hNT = GetModuleHandleA("ntdll.dll");
@@ -552,9 +631,13 @@ static bool isRunningUnderWine() {
 	const wine_get_version_t wine_get_version = reinterpret_cast<wine_get_version_t>(GetProcAddress(hNT, "wine_get_version"));
 	return wine_get_version != nullptr;
 }
+#endif
 
 static DWORD init() {
 
+#ifndef _WIN32
+	const bool tempProtonCompatibility = false;
+#else
 	const bool tempProtonCompatibility = isRunningUnderWine();
 
 	if (!tempProtonCompatibility) {
@@ -568,6 +651,7 @@ static DWORD init() {
 			return -2;
 		}
 	}
+#endif
 
 	TryRetErr( CreateMappedMemory(mappedMemoryHandle(), mappedMemory()) )
 	protonCompatibility() = tempProtonCompatibility;
@@ -580,6 +664,7 @@ static DWORD init() {
 	return ERROR_SUCCESS;
 }
 
+#ifdef _WIN32
 static LONG WINAPI unhandledExceptionFilter(PEXCEPTION_POINTERS pointers) {
 	DumpCrashInfo(pointers);
 	TerminateProcess(GetCurrentProcess(), pointers->ExceptionRecord->ExceptionCode);
@@ -623,3 +708,13 @@ int main(int argc, char* argv[]) {
 
 	return 0;
 }
+#else
+// shortcut: no crash handler in the loader process, it only forks and waits; add one if it ever crashes
+int main() {
+	if (init() || startGame()) {
+		Print("Press any key to continue . . .\n");
+		std::cin.get();
+	}
+	return 0;
+}
+#endif

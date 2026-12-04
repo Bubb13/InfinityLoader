@@ -7,7 +7,7 @@ def between_runs(d):
     # Break the pattern: run 2 can only pass through the CachedAddress run 1 wrote.
     db = d / "InfinityLoader.db"
     text = db.read_text()
-    if "CachedAddress=" not in text:
+    if ("CachedOffset=" if ENV == "linux" else "CachedAddress=") not in text:
         return ["run 1 cached no address in the db"]
     db.write_text(text.replace(f"Pattern={MARKER}", f"Pattern={MARKER[:-2]}01"))
 
@@ -17,6 +17,9 @@ def check(d, env):
     target = dict(line.split(" ", 1) for line in (d / "target.txt").read_text().splitlines())
     ini = configparser.ConfigParser(interpolation=None, strict=False)
     ini.read(d / "InfinityLoader.ini")
-    return [f"[{s}] resolved to {got}, il_target has {target[k]}"
+    # Linux caches image-relative offsets, and run 2 has a new base. The -z notext marker gives malloc/free a
+    # canonical PLT entry, so il_target's &malloc is inside its image.
+    key, base = ("CachedOffset", int(target["image_base"])) if env == "linux" else ("CachedAddress", 0)
+    return [f"[{s}] resolved to {got} (+{base}), il_target has {target[k]}"
             for s, k in (("Hardcoded_malloc", "malloc"), ("Hardcoded_free", "free"))
-            if (got := ini.get(s, "CachedAddress", fallback=None)) != target[k]]
+            if (got := ini.get(s, key, fallback=None)) is None or int(got) + base != int(target[k])]

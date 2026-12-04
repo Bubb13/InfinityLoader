@@ -42,7 +42,7 @@ EXPORT size_t AssemblyWriter::GetSize() {
 }
 
 EXPORT void AssemblyWriter::AlignStackAndMakeShadowSpace() {
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	// push rsp
 	// and rsp, 0xFFFFFFFFFFFFFFF0
 	// sub rsp, 0x20
@@ -65,7 +65,7 @@ EXPORT void AssemblyWriter::CallToAddress(uintptr_t address) {
 }
 
 EXPORT void AssemblyWriter::CallToAddressFar(uintptr_t address) {
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	branchUsingIndirect64(address, 0x15);
 #else
 	WriteBytesToBuffer(1, 0xE8);
@@ -86,7 +86,7 @@ EXPORT void AssemblyWriter::JmpToAddress(uintptr_t address) {
 }
 
 EXPORT void AssemblyWriter::JmpToAddressFar(uintptr_t address) {
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	branchUsingIndirect64(address, 0x25);
 #else
 	WriteBytesToBuffer(1, 0xE9);
@@ -97,6 +97,9 @@ EXPORT void AssemblyWriter::JmpToAddressFar(uintptr_t address) {
 EXPORT void AssemblyWriter::PopVolatileRegisters() {
 #if defined(_WIN64)
 	WriteBytesToBuffer(11, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58);
+#elif defined(__x86_64__)
+	// SysV: rdi and rsi are volatile too
+	WriteBytesToBuffer(13, 0x5F, 0x5E, 0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x59, 0x58);
 #else
 	WriteBytesToBuffer(3, 0x59, 0x5A, 0x58);
 #endif
@@ -114,6 +117,8 @@ EXPORT void AssemblyWriter::PrintBuffer() {
 EXPORT void AssemblyWriter::PushVolatileRegisters() {
 #if defined(_WIN64)
 	WriteBytesToBuffer(11, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53);
+#elif defined(__x86_64__)
+	WriteBytesToBuffer(13, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x56, 0x57);
 #else
 	WriteBytesToBuffer(3, 0x50, 0x52, 0x51);
 #endif
@@ -127,7 +132,7 @@ EXPORT void AssemblyWriter::SetLocation(uintptr_t newCurMemAddress) {
 }
 
 EXPORT void AssemblyWriter::UndoAlignAndShadowSpace() {
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	WriteBytesToBuffer(5, 0x48, 0x83, 0xC4, 0x20, 0x5C);
 #endif
 }
@@ -140,6 +145,14 @@ EXPORT void AssemblyWriter::WriteArgImmediate32(size_t argI, __int32 num) {
 		case 1: WriteBytesToBuffer(3, 0x48, 0xC7, 0xC2); break;
 		case 2: WriteBytesToBuffer(3, 0x49, 0xC7, 0xC0); break;
 		case 3: WriteBytesToBuffer(3, 0x49, 0xC7, 0xC1); break;
+		default: MessageBoxFormat(TEXT("InfinityLoaderCommon.dll"), MB_ICONERROR, TEXT("[!] AssemblyWriter::WriteArgImmediate32() - Internal error; unhandled argI: %d"), argI); return;
+	}
+#elif defined(__x86_64__)
+	switch (argI) { // SysV: rdi, rsi, rdx, rcx
+		case 0: WriteBytesToBuffer(3, 0x48, 0xC7, 0xC7); break;
+		case 1: WriteBytesToBuffer(3, 0x48, 0xC7, 0xC6); break;
+		case 2: WriteBytesToBuffer(3, 0x48, 0xC7, 0xC2); break;
+		case 3: WriteBytesToBuffer(3, 0x48, 0xC7, 0xC1); break;
 		default: MessageBoxFormat(TEXT("InfinityLoaderCommon.dll"), MB_ICONERROR, TEXT("[!] AssemblyWriter::WriteArgImmediate32() - Internal error; unhandled argI: %d"), argI); return;
 	}
 #else
@@ -159,6 +172,14 @@ EXPORT void AssemblyWriter::WriteArgImmediate64(size_t argI, __int64 num) {
 		case 3: WriteBytesToBuffer(2, 0x49, 0xB9); break;
 		default: MessageBoxFormat(TEXT("InfinityLoaderCommon.dll"), MB_ICONERROR, TEXT("[!] AssemblyWriter::WriteArgImmediate64() - Internal error; unhandled argI: %d"), argI); return;
 	}
+#elif defined(__x86_64__)
+	switch (argI) { // SysV: rdi, rsi, rdx, rcx
+		case 0: WriteBytesToBuffer(2, 0x48, 0xBF); break;
+		case 1: WriteBytesToBuffer(2, 0x48, 0xBE); break;
+		case 2: WriteBytesToBuffer(2, 0x48, 0xBA); break;
+		case 3: WriteBytesToBuffer(2, 0x48, 0xB9); break;
+		default: MessageBoxFormat(TEXT("InfinityLoaderCommon.dll"), MB_ICONERROR, TEXT("[!] AssemblyWriter::WriteArgImmediate64() - Internal error; unhandled argI: %d"), argI); return;
+	}
 #else
 	#error "AssemblyWriter::WriteArgImmediate64() is x64 only"
 #endif
@@ -167,7 +188,7 @@ EXPORT void AssemblyWriter::WriteArgImmediate64(size_t argI, __int64 num) {
 }
 
 EXPORT void AssemblyWriter::WriteArgImmediatePtr(size_t argI, uintptr_t num) {
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	WriteArgImmediate64(argI, num);
 #else
 	WriteArgImmediate32(argI, num);

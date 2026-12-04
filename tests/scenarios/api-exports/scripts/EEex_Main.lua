@@ -3,13 +3,15 @@ dofile("il_check.lua")
 local map = EEex_GetPatternMap()
 local slot = EEex_Malloc(16)
 local dec = EEex_ToDecimalString
+-- Win64 passes integer args in rcx, rdx, r8; SysV (Linux, where package.config's separator is '/') in rdi, rsi, rdx
+local args = package.config:sub(1, 1) == "/" and { "rdi", "rsi", "rdx" } or { "rcx", "rdx", "r8" }
 
 -- Calls Hardcoded_<name>(...) with up to three integer args. Returns its result and this state's lua_State*.
 local function callExport(name, ...)
 	local fn = assert(map["Hardcoded_" .. name], name)
-	local asm = { "mov rax, " .. dec(slot), "mov qword ptr [rax+8], rcx", "sub rsp, 40" }
+	local asm = { "mov rax, " .. dec(slot), "mov qword ptr [rax+8], " .. args[1], "sub rsp, 40" }
 	for i, arg in ipairs({ ... }) do
-		asm[#asm + 1] = ("mov %s, %s"):format(({ "rcx", "rdx", "r8" })[i], dec(arg))
+		asm[#asm + 1] = ("mov %s, %s"):format(args[i], dec(arg))
 	end
 	for _, line in ipairs({ "mov rax, " .. dec(fn), "call rax", "mov rcx, " .. dec(slot), "mov qword ptr [rcx], rax",
 		"xor eax, eax", "add rsp, 40", "ret" }) do

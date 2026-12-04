@@ -4,7 +4,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#ifdef _WIN32
 #include <io.h>
+#else
+#include <mutex>
+#include <sys/stat.h>
+#include <unordered_map>
+#endif
 #include <iostream>
 #include <ranges>
 
@@ -176,6 +182,11 @@ static void initFPrintNoConsole() {
 
 EXPORT int InitFPrint() {
 
+#ifndef _WIN32
+	// shortcut: Linux never echoes to a tty when stderr is redirected, add it if a console log is ever missed
+	initFPrintNoConsole();
+	return 0;
+#else
 	if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_CHAR) {
 
 		// STD_ERROR_HANDLE was redirected, try to open the console directly
@@ -213,6 +224,7 @@ EXPORT int InitFPrint() {
 	}
 
 	return 0;
+#endif
 }
 
 EXPORT void LogMessageBox(const TCHAR* toLog) {
@@ -386,6 +398,7 @@ EXPORT int UnbufferCrtStreams() {
 // tmpfile        | [Note 3, Note 4]
 // tmpfile_s      | [Note 3, Note 4]
 
+#ifdef _WIN32
 EXPORT void NulCrtStreams() {
 	FILE* dummyFile;
 	freopen_s(&dummyFile, "nul", "r", stdin);
@@ -498,6 +511,7 @@ EXPORT void BindCrtStreamsToOSHandles() {
 	SetStdHandle(STD_OUTPUT_HANDLE, stdOutHandle);
 	SetStdHandle(STD_ERROR_HANDLE, stdErrHandle);
 }
+#endif
 
 void TrimString(String& str) {
 
@@ -609,6 +623,200 @@ EXPORT bool INISectionExists(const String& iniPath, const TCHAR* section) {
 
 	return false;
 }
+
+#ifndef _WIN32
+// The Win32 profile API over a parse-once cache: the db has ~850 sections, each read ~8 times at startup.
+namespace {
+	struct IniFile {
+		struct stat key {};
+		std::vector<std::string> lines;  // without line endings
+		bool crlf = false;
+		struct Section {
+			std::string name;
+			size_t lastLine;                                   // header or last key line
+			std::unordered_map<std::string, size_t> keys;      // lowercase key -> first line
+		};
+		std::vector<Section> sections;                         // first-seen order, duplicate headers merged
+	};
+
+	std::mutex iniMutex;
+	std::unordered_map<std::string, IniFile> iniCache;
+
+	std::string iniTrim(std::string_view str) {
+		const size_t first = str.find_first_not_of(" \t");
+		return first == std::string_view::npos ? std::string{} : std::string{ str.substr(first, str.find_last_not_of(" \t") - first + 1) };
+	}
+
+	std::string iniLower(std::string str) {
+		for (char& c : str) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+		return str;
+	}
+
+	IniFile::Section* iniFindSection(IniFile& file, const char* name) {
+		const std::string lower = iniLower(iniTrim(name));
+		for (IniFile::Section& section : file.sections) {
+			if (iniLower(section.name) == lower) return &section;
+		}
+		return nullptr;
+	}
+
+	void iniIndex(IniFile& file) {
+		file.sections.clear();
+		IniFile::Section* current = nullptr;
+		for (size_t i = 0; i < file.lines.size(); ++i) {
+			const std::string line = iniTrim(file.lines[i]);
+			if (line.starts_with('[')) {
+				const std::string name = iniTrim(std::string_view{ line }.substr(1, line.find(']') - 1));
+				current = iniFindSection(file, name.c_str());
+				if (current == nullptr) {
+					current = &file.sections.emplace_back(IniFile::Section{ name, i, {} });
+				}
+			}
+			else if (current != nullptr && !line.empty() && line[0] != ';') {
+				if (const size_t equals = line.find('='); equals != std::string::npos) {
+					current->keys.emplace(iniLower(iniTrim(std::string_view{ line }.substr(0, equals))), i);
+					current->lastLine = i;
+				}
+			}
+		}
+	}
+
+	// Caller holds iniMutex; nullptr if the file can't be read
+	IniFile* iniLoad(const char* path) {
+		struct stat key;
+		if (stat(path, &key) != 0) return nullptr;
+		IniFile& file = iniCache[path];
+		if (file.key.st_ino == key.st_ino && file.key.st_dev == key.st_dev && file.key.st_size == key.st_size
+			&& file.key.st_mtim.tv_sec == key.st_mtim.tv_sec && file.key.st_mtim.tv_nsec == key.st_mtim.tv_nsec)
+		{
+			return &file;
+		}
+		std::ifstream stream{ path, std::ios::binary };
+		if (!stream) return nullptr;
+		file = IniFile{ key };
+		for (std::string line; std::getline(stream, line);) {
+			if (line.ends_with('\r')) {
+				line.pop_back();
+				file.crlf = true;
+			}
+			file.lines.push_back(std::move(line));
+		}
+		iniIndex(file);
+		return &file;
+	}
+
+	std::string iniValue(const std::string& line) {
+		std::string value = iniTrim(std::string_view{ line }.substr(line.find('=') + 1));
+		if (value.size() >= 2 && (value[0] == '"' || value[0] == '\'') && value.back() == value[0]) {
+			value = value.substr(1, value.size() - 2);
+		}
+		return value;
+	}
+}
+
+DWORD GetPrivateProfileString(const char* section, const char* key, const char* defaultValue, char* buffer, DWORD size, const char* path) {
+	if (section == nullptr || key == nullptr) {
+		errno = EINVAL; // shortcut: the NULL-section/key listing forms aren't implemented, nothing calls them
+		return 0;
+	}
+	if (size == 0) return 0;
+
+	std::string value = defaultValue ? defaultValue : "";
+	errno = ERROR_FILE_NOT_FOUND;
+	{
+		std::lock_guard lock{ iniMutex };
+		if (IniFile* file = iniLoad(path)) {
+			if (IniFile::Section* found = iniFindSection(*file, section)) {
+				if (auto itr = found->keys.find(iniLower(iniTrim(key))); itr != found->keys.end()) {
+					value = iniValue(file->lines[itr->second]);
+					errno = 0;
+				}
+			}
+		}
+	}
+	const int savedErrno = errno;
+	const DWORD copied = static_cast<DWORD>(std::min<size_t>(value.size(), size - 1));
+	memcpy(buffer, value.data(), copied);
+	buffer[copied] = '\0';
+	errno = copied < value.size() ? ERROR_MORE_DATA : savedErrno;
+	return copied;
+}
+
+DWORD GetPrivateProfileSectionNames(char* buffer, DWORD size, const char* path) {
+	std::string names;
+	{
+		std::lock_guard lock{ iniMutex };
+		if (IniFile* file = iniLoad(path)) {
+			for (const IniFile::Section& section : file->sections) {
+				names.append(section.name).push_back('\0');
+			}
+		}
+	}
+	if (size < 2) return 0;
+	if (names.size() + 1 > size) { // Win32: truncated lists return size - 2
+		memcpy(buffer, names.data(), size - 2);
+		buffer[size - 2] = buffer[size - 1] = '\0';
+		return size - 2;
+	}
+	memcpy(buffer, names.data(), names.size());
+	buffer[names.size()] = '\0';
+	return static_cast<DWORD>(names.size());
+}
+
+int WritePrivateProfileString(const char* section, const char* key, const char* value, const char* path) {
+	if (section == nullptr || key == nullptr || value == nullptr) {
+		errno = EINVAL; // shortcut: the NULL delete forms aren't implemented, nothing calls them
+		return 0;
+	}
+	std::lock_guard lock{ iniMutex };
+
+	IniFile* loaded = iniLoad(path);
+	IniFile file = loaded ? *loaded : IniFile{};
+	const std::string line = std::string{ key } + "=" + value;
+
+	if (IniFile::Section* found = iniFindSection(file, section)) {
+		if (auto itr = found->keys.find(iniLower(iniTrim(key))); itr != found->keys.end()) {
+			file.lines[itr->second] = line;
+		}
+		else {
+			file.lines.insert(file.lines.begin() + found->lastLine + 1, line);
+		}
+	}
+	else {
+		file.lines.push_back(std::string{ "[" } + section + "]");
+		file.lines.push_back(line);
+	}
+
+	// Through a temp file, so a crash never leaves a torn INI or db
+	std::error_code error;
+	std::filesystem::path target = std::filesystem::canonical(path, error);
+	if (error) target = path;
+	const std::filesystem::path temp = target.string() + ".tmp";
+	{
+		std::ofstream stream{ temp, std::ios::binary | std::ios::trunc };
+		for (const std::string& fileLine : file.lines) {
+			stream << fileLine << (file.crlf ? "\r\n" : "\n");
+		}
+		if (!stream.flush()) {
+			errno = EIO;
+			return 0;
+		}
+	}
+	if (rename(temp.c_str(), target.c_str()) != 0) {
+		const int savedErrno = errno;
+		std::filesystem::remove(temp, error);
+		errno = savedErrno;
+		return 0;
+	}
+
+	if (stat(path, &file.key) == 0) {
+		iniIndex(file);
+		iniCache[path] = std::move(file);
+	}
+	errno = 0;
+	return 1;
+}
+#endif
 
 EXPORT DWORD GetINIStr(const String& iniPath, const TCHAR* section, const TCHAR* key, String& outStr, bool& filled) {
 
@@ -773,6 +981,26 @@ EXPORT DWORD InitPaths(String& dbPath, String& exePath, String& exeName,
 
 EXPORT DWORD AllocateNear(uintptr_t address, size_t size, uintptr_t& allocatedOut) {
 
+#ifndef _WIN32
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000 // Linux 4.17; the glibc 2.28 headers lack it
+#endif
+	// Probe downward: forward from the image runs into the brk heap. rel32 reaches +-2 GB.
+	const uintptr_t page = getpagesize();
+	for (uintptr_t probe = (address - size) & ~(page - 1); address - probe < 0x80000000 && probe > page; probe -= page) {
+		void *const allocated = mmap(reinterpret_cast<void*>(probe), size, PROT_READ | PROT_WRITE | PROT_EXEC,
+			MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+		if (allocated == reinterpret_cast<void*>(probe)) {
+			allocatedOut = probe;
+			return 0;
+		}
+		if (allocated != MAP_FAILED) {
+			munmap(allocated, size); // Kernels before 4.17 treat the flag as a hint
+		}
+	}
+	FPrint("[!][InfinityLoaderCommon.dll] AllocateNear() - No free pages within 2 GB below %p\n", reinterpret_cast<void*>(address));
+	return ENOMEM;
+#else
 	SYSTEM_INFO info;
 	GetSystemInfo(&info);
 
@@ -795,6 +1023,7 @@ EXPORT DWORD AllocateNear(uintptr_t address, size_t size, uintptr_t& allocatedOu
 	}
 
 	return 0;
+#endif
 }
 
 ////////////////////////

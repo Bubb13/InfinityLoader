@@ -1,6 +1,6 @@
 // White-box tests of InfinityLoader.exe's error paths. Including the .cpp reaches its static functions, and
 // macros put a fake in front of each Win32 call it checks, so any one of them can be made to fail.
-// shortcut: pinned to the Windows launch code and its call order; delete it, don't port it, once Phase 3 reworks startGame.
+// shortcut: pinned to the Windows launch code and its call order, so Windows-only (Linux has its own startGame); delete it, don't port it, if the Windows startGame changes.
 #undef SHARED_MEMORY_DLL_HOST // the exe owns plain mapped memory, not the DLL's shared state
 #include "infinity_loader_common_api.h"
 #include "infinity_loader_util_api.h"

@@ -4,7 +4,8 @@ Usage: run_e2e.py <stage_loader_dir> <bin_dir> [-k NAME]
   stage_loader_dir  the staged EEex/loader dir (loader, its DLLs, Lua52/, LuaJIT/, v2.7.3.0/)
   bin_dir           the test binaries: il_target*, unit_*, the Lua library, app-local runtime DLLs
   -k NAME           a scenario, or unit/<test>
-Set WINE to run Windows binaries under Wine, IL_E2E_KEEP=1 to keep passing scenario dirs (build/e2e/<name>/).
+Set WINE to run Windows binaries under Wine, IL_E2E_KEEP=1 to keep passing scenario dirs (build/e2e/<name>/),
+IL_E2E_OUT to put those dirs elsewhere.
 
 Each scenario dir gets the top-level files of stage_loader_dir, its scenario.toml `stage_dirs`, bin_dir, the
 shared il_check.lua and the scenario's own files. The loader always exits 0 and waits for a key on error, so
@@ -23,7 +24,7 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 SCENARIOS = TESTS / "scenarios"
-OUT = TESTS.parent / "build" / "e2e"
+OUT = Path(os.environ.get("IL_E2E_OUT") or TESTS.parent / "build" / "e2e").absolute()  # e.g. on a case-insensitive partition
 WINE = os.environ.get("WINE")
 ENV = "wine" if WINE else "windows" if os.name == "nt" else "linux"
 LOADER = "InfinityLoader" if ENV == "linux" else "InfinityLoader.exe"
@@ -67,6 +68,7 @@ def prepare(name: str, sc: dict, stage: Path, bin_dir: Path):
         spec = importlib.util.spec_from_file_location(f"check_{name}", SCENARIOS / name / "check.py")
         hooks = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hooks)
+        hooks.ENV = ENV  # between_runs(d) has no env argument; Linux caches under other key names
     return d, hooks
 
 
@@ -85,7 +87,7 @@ def met(d: Path, cond: str) -> bool:
 
 
 def kill(p: subprocess.Popen) -> None:
-    p.kill()  # natively, the loader's job object takes the target with it
+    p.kill()  # natively, the loader's job object (Linux: PR_SET_PDEATHSIG) takes the target with it
     if WINE:  # under Wine it doesn't
         subprocess.run([Path(shutil.which(WINE) or WINE).with_name("wineserver"), "-k"])
     p.wait()

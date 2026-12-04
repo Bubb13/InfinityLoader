@@ -17,4 +17,8 @@ IMPORT DWORD InitUtil(SharedState argSharedState);
 // Exception Handling //
 ////////////////////////
 
+#ifdef _WIN32
 IMPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers);
+#else
+IMPORT void DumpCrashInfo(int signal);
+#endif

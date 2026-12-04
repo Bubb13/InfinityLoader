@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -49,6 +50,10 @@ typedef intptr_t (*FARPROC)();
 #define MAX_PATH PATH_MAX
 #define IMAGE_SIZEOF_SHORT_NAME 8
 #define ERROR_SUCCESS 0
+#define FALSE 0
+#define TRUE 1
+#define ERROR_FILE_NOT_FOUND 2 // == ENOENT, so GetLastError() reads it either way
+#define ERROR_MORE_DATA 234
 #define INVALID_HANDLE_VALUE (reinterpret_cast<HANDLE>(static_cast<intptr_t>(-1)))
 #define _TRUNCATE (static_cast<size_t>(-1))
 
@@ -65,6 +70,7 @@ typedef intptr_t (*FARPROC)();
 
 #define GENERIC_WRITE 0x40000000
 #define CREATE_ALWAYS 2
+#define FILE_SHARE_READ 0x1 // Ignored: POSIX files are always shared
 #define FILE_ATTRIBUTE_NORMAL 0x80
 
 /////////
@@ -94,6 +100,8 @@ inline int memcpy_s(void* dest, size_t destSize, const void* src, size_t count) 
 ///////////
 
 inline DWORD GetLastError() { return errno; }
+
+inline HANDLE GetCurrentProcess() { return INVALID_HANDLE_VALUE; } // The Win32 pseudo-handle is -1 too
 
 inline DWORD GetCurrentThreadId() { return static_cast<DWORD>(syscall(SYS_gettid)); } // glibc 2.28 has no gettid()
 
@@ -155,7 +163,7 @@ inline void GetSystemInfo(SYSTEM_INFO* info) {
 	info->dwPageSize = info->dwAllocationGranularity = static_cast<DWORD>(sysconf(_SC_PAGESIZE));
 }
 
-// shortcut: only GENERIC_WRITE + CREATE_ALWAYS (unzipCurrentFile); add the other flags when a caller needs them
+// shortcut: only GENERIC_WRITE + CREATE_ALWAYS (unzipCurrentFile, the loader log); add the other flags when a caller needs them
 inline HANDLE CreateFile(const char* path, DWORD access, DWORD, void*, DWORD disposition, DWORD, HANDLE) {
 	if (access != GENERIC_WRITE || disposition != CREATE_ALWAYS) {
 		errno = EINVAL;
@@ -174,3 +182,18 @@ inline int WriteFile(HANDLE file, const void* buffer, DWORD count, DWORD* writte
 inline int CloseHandle(HANDLE handle) {
 	return close(static_cast<int>(reinterpret_cast<intptr_t>(handle))) == 0;
 }
+
+inline int CopyFile(const char* from, const char* to, int failIfExists) {
+	std::error_code error;
+	std::filesystem::copy_file(from, to, failIfExists ? std::filesystem::copy_options::none
+		: std::filesystem::copy_options::overwrite_existing, error);
+	errno = error.value();
+	return !error;
+}
+
+// The Win32 profile API, implemented in InfinityLoaderCommon (infinity_loader_common.cpp)
+__attribute__((visibility("default"))) DWORD GetPrivateProfileString(const char* section, const char* key,
+	const char* defaultValue, char* buffer, DWORD size, const char* path);
+__attribute__((visibility("default"))) int WritePrivateProfileString(const char* section, const char* key,
+	const char* value, const char* path);
+__attribute__((visibility("default"))) DWORD GetPrivateProfileSectionNames(char* buffer, DWORD size, const char* path);

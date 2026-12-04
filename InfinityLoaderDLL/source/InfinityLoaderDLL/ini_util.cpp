@@ -5,6 +5,10 @@
 #include "protection_util.hpp"
 #include "ini_util.hpp"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 /////////////
 // Structs //
 /////////////
@@ -88,6 +92,20 @@ static DWORD resolveAliasTarget(const String aliasList, String& toTransform)
 	return result;
 }
 
+#ifdef _WIN32
+// The games have a fixed base: Windows caches absolute addresses
+static uintptr_t cacheBase() { return 0; }
+static bool cacheable(uintptr_t) { return true; }
+#else
+static uintptr_t cacheBase() { return sharedState().ImageBase(); }
+
+// Only values inside the image survive a restart at a new base; libc's malloc moves with libc
+static bool cacheable(uintptr_t address) {
+	Dl_info info;
+	return dladdr(reinterpret_cast<void*>(address), &info) && reinterpret_cast<uintptr_t>(info.dli_fbase) == cacheBase();
+}
+#endif
+
 static DWORD processINICategoryPatternValue(
 	const String& iniPath,
 	const String& originalINICategoryName,
@@ -96,7 +114,8 @@ static DWORD processINICategoryPatternValue(
 	const TCHAR *const singleKey,
 	const TCHAR *const listKey,
 	PatternValueHandle& valueHandleOut,
-	bool& filledOut)
+	bool& filledOut,
+	const uintptr_t base = 0)
 {
 	filledOut = false;
 
@@ -108,7 +127,7 @@ static DWORD processINICategoryPatternValue(
 		if (address != -1)
 		{
 			PatternValueHandle handle;
-			TryRetDefErrCode( setSinglePatternValue(originalINICategoryName, address, handle) )
+			TryRetDefErrCode( setSinglePatternValue(originalINICategoryName, address + base, handle) )
 
 			valueHandleOut = handle;
 			filledOut = true;
@@ -145,7 +164,7 @@ static DWORD processINICategoryPatternValue(
 				}
 
 				success = true;
-				sharedState().AddListPatternValue(handle, address);
+				sharedState().AddListPatternValue(handle, address + base);
 				return false;
 			});
 
@@ -588,10 +607,11 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 			originalINICategoryName,
 			iniCategoryName,
 			type,
-			TEXT("CachedAddress"),
-			TEXT("CachedAddresses"),
+			CACHED_ADDRESS_KEY,
+			CACHED_ADDRESSES_KEY,
 			valueHandleOut,
-			filled
+			filled,
+			cacheBase()
 		))
 
 		if (filled)
@@ -610,6 +630,19 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 	std::list<PatternByteEntry> byteList;
 	String errorStr;
 
+#ifndef _WIN32
+	// Linux games keep their symbol tables: Symbol= replaces the scan, Operations still apply
+	String symbol;
+	TryRetErr( GetINIStrDef(iniPath, iniCategoryName.c_str(), TEXT("Symbol"), TEXT(""), symbol) )
+
+	if (symbol != TEXT("") && type != PatternValueType::SINGLE)
+	{
+		FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - [%s].Symbol needs Type=SINGLE\n"), iniCategoryName.c_str());
+		return -1;
+	}
+
+	if (symbol == TEXT(""))
+#endif
 	if (!decodeByteString(pattern, byteList, errorStr))
 	{
 		FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Failed to decode [%s].Pattern: \"%s\"\n"), iniCategoryName.c_str(), errorStr.c_str());
@@ -620,6 +653,17 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 	{
 		uintptr_t foundAddress;
 
+#ifndef _WIN32
+		if (symbol != TEXT(""))
+		{
+			if (FindExeSymbol(symbol.c_str(), foundAddress))
+			{
+				FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Could not find [%s].Symbol\n"), iniCategoryName.c_str());
+				return -1;
+			}
+		}
+		else
+#endif
 		if (!findByteList(sectionPtr, sectionSize, byteList, foundAddress))
 		{
 			FPrintT(TEXT("[!][InfinityLoaderDLL.dll] findINICategoryPattern() - Could not find [%s].Pattern\n"), iniCategoryName.c_str());
@@ -691,21 +735,30 @@ DWORD findINICategoryPattern(void* sectionPtr, DWORD sectionSize, const String& 
 	{
 		if (type == PatternValueType::SINGLE)
 		{
-			TryRetErr( SetINIUIntPtr(iniPath, iniCategoryName.c_str(), TEXT("CachedAddress"), sharedState().GetSinglePatternValue(valueHandleOut)) )
+			const uintptr_t value = sharedState().GetSinglePatternValue(valueHandleOut);
+			if (cacheable(value))
+			{
+				TryRetErr( SetINIUIntPtr(iniPath, iniCategoryName.c_str(), CACHED_ADDRESS_KEY, value - cacheBase()) )
+			}
 		}
 		else if (type == PatternValueType::LIST)
 		{
 			OStringStream stream{};
+			bool allCacheable = true;
 
 			sharedState().IteratePatternList(valueHandleOut, [&](uintptr_t address)
 			{
-				stream << UIntPtrToDecStr(address) << ",";
+				allCacheable = allCacheable && cacheable(address);
+				stream << UIntPtrToDecStr(address - cacheBase()) << ",";
 				return false;
 			});
 
 			String listStr = stream.str();
 			listStr.resize(listStr.length() - 1);
-			TryRetErr( SetINIStr(iniPath, iniCategoryName.c_str(), TEXT("CachedAddresses"), listStr) )
+			if (allCacheable)
+			{
+				TryRetErr( SetINIStr(iniPath, iniCategoryName.c_str(), CACHED_ADDRESSES_KEY, listStr) )
+			}
 		}
 	}
 

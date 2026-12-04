@@ -1,6 +1,6 @@
 # Linux build only. Windows keeps building from InfinityLoader.sln / Deploy/Deploy.vcxproj.
 cmake_minimum_required(VERSION 3.28)
-project(InfinityLoader C CXX)
+project(InfinityLoader C CXX ASM) # ASM: the GAS test patch sites
 
 if(WIN32)
 	message(FATAL_ERROR "Build Windows with Deploy/Deploy.vcxproj, not CMake")
@@ -8,8 +8,7 @@ endif()
 
 # Targets that don't compile on Linux yet; drop names as Phases 2-4 port them.
 set(IL_UNPORTED
-	InfinityLoaderCommon LuaProvider52 LuaJITProvider InfinityLoaderUtil InfinityLoader
-	InfinityLoaderDLL LuaBindingsCore LuaBindings-v2.7.3.0 EEex-v2.7.3.0)
+	LuaBindings-v2.7.3.0 EEex-v2.7.3.0) # LuaBindings: generated from the Windows exe (phase-3.md step 7)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +24,11 @@ add_compile_definitions(__cdecl= __stdcall= __fastcall= __int8=char __int16=shor
 # MSVC accepts `LuaMode LuaMode();` in a class; GCC calls the type/member name clash an error.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
 
+option(IL_COVERAGE "gcov-instrument our modules and the unit tests (pixi run coverage)" OFF)
+set(IL_COVERAGE_FLAG $<$<BOOL:${IL_COVERAGE}>:--coverage>)
+
 find_program(PATCHELF patchelf REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(IL ${CMAKE_SOURCE_DIR})
 set(IL_COMMON_INCLUDES ${IL}/InfinityLoaderCommon/headers/common ${IL}/InfinityLoaderCommon/source/common)
 
@@ -86,6 +89,9 @@ function(il_module target type output subdir)
 	target_include_directories(${target} PRIVATE ${IL_COMMON_INCLUDES})
 	# Static libstdc++ so our copy never interposes on the game's; libgcc_s stays shared (the game loads it).
 	target_link_options(${target} PRIVATE -static-libstdc++ -Wl,--exclude-libs,ALL -Wl,-z,defs)
+	target_link_libraries(${target} PRIVATE dl) # platform_linux.h's LoadLibrary; glibc 2.28 keeps dlopen in libdl
+	target_compile_options(${target} PRIVATE ${IL_COVERAGE_FLAG})
+	target_link_options(${target} PRIVATE ${IL_COVERAGE_FLAG})
 	add_custom_command(TARGET ${target} POST_BUILD
 		COMMAND ${PATCHELF} --set-rpath $ORIGIN $<TARGET_FILE:${target}> VERBATIM)
 	install(TARGETS ${target} OPTIONAL DESTINATION EEex/loader/${subdir})
@@ -95,7 +101,6 @@ file(GLOB IL_SRC CONFIGURE_DEPENDS ${IL}/InfinityLoaderCommon/source/InfinityLoa
 il_module(InfinityLoaderCommon SHARED InfinityLoaderCommon . ${IL_SRC})
 target_include_directories(InfinityLoaderCommon PRIVATE ${IL}/InfinityLoaderCommon/headers/InfinityLoaderCommon)
 target_compile_definitions(InfinityLoaderCommon PRIVATE INFINITY_LOADER_COMMON_EXPORT)
-target_link_libraries(InfinityLoaderCommon PRIVATE dl)
 
 foreach(provider LuaProvider52 LuaJITProvider)
 	file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS ${IL}/${provider}/source/*.cpp)
@@ -124,7 +129,7 @@ file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS
 il_module(InfinityLoaderDLL SHARED InfinityLoaderDLL . ${IL_SRC})
 target_include_directories(InfinityLoaderDLL PRIVATE ${IL}/InfinityLoaderDLL ${IL}/InfinityLoaderDLL/headers/InfinityLoaderDLL)
 target_compile_definitions(InfinityLoaderDLL PRIVATE SHARED_MEMORY_DLL_HOST ASMJIT_STATIC ASMTK_STATIC)
-target_link_libraries(InfinityLoaderDLL PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaProvider52 il_minizip)
+target_link_libraries(InfinityLoaderDLL PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaProvider52 il_minizip rt) # rt: asmjit's shm_open on glibc 2.28
 
 file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS ${IL}/LuaBindingsCore/source/*.cpp)
 il_module(LuaBindingsCore SHARED LuaBindingsCore . ${IL_SRC})
@@ -151,7 +156,7 @@ target_include_directories(EEex-v2.7.3.0 PRIVATE
 	${IL_EBS}/headers/common ${IL_EBS}/headers/EEex ${IL_EBS}/headers/EEex_external
 	${IL}/lib_headers/imgui ${IL}/LuaBindingsCore/headers/common)
 target_compile_definitions(EEex-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL)
-target_link_libraries(EEex-v2.7.3.0 PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaBindingsCore LuaProvider52 dl)
+target_link_libraries(EEex-v2.7.3.0 PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaBindingsCore LuaProvider52)
 
 set_target_properties(${IL_UNPORTED} PROPERTIES EXCLUDE_FROM_ALL ON)
 
@@ -166,8 +171,43 @@ add_test(NAME check_deps_rejects_foreign COMMAND bash -c
 	${CMAKE_COMMAND} ${IL}/scripts/check_linux_deps.sh)
 set_tests_properties(check_deps_rejects_foreign PROPERTIES WILL_FAIL TRUE)
 
-# The Win32 stand-ins in platform_linux.h; on Windows build_targets.py builds the same file against the real Win32.
-add_executable(unit_platform ${IL}/tests/unit/platform_test.cpp)
-target_include_directories(unit_platform PRIVATE ${IL_COMMON_INCLUDES} ${IL}/tests/unit)
-target_link_libraries(unit_platform PRIVATE dl) # glibc 2.28 keeps dlopen in libdl
-add_test(NAME unit_platform COMMAND unit_platform)
+# The stand-in targets and unit tests run_e2e.py runs (tests/build_targets.py on Windows), all in build/test.
+function(il_test_exe target)
+	add_executable(${target} ${ARGN})
+	set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test)
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${PATCHELF} --set-rpath $ORIGIN $<TARGET_FILE:${target}> VERBATIM)
+endfunction()
+
+# PIE like the games; -z notext: the .text markers hold pointers (il_target.c IL_TEXT).
+il_test_exe(il_target ${IL}/tests/il_target.c ${IL}/tests/il_patch_site.S ${IL}/tests/il_log_site.S)
+target_link_options(il_target PRIVATE -Wl,-z,notext)
+
+FetchContent_Declare(lua52 # the version LuaProvider52's struct copies match
+	URL https://www.lua.org/ftp/lua-5.2.4.tar.gz
+	URL_HASH SHA256=b9e2e4aad6789b3b63a056d442f7b39f0ecfca3ae0f1fc0ae4e9614401b69f4b
+	SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(lua52)
+file(GLOB IL_LUA52_SOURCES ${lua52_SOURCE_DIR}/src/*.c)
+list(FILTER IL_LUA52_SOURCES EXCLUDE REGEX "/luac?\\.c$")
+il_test_exe(il_target_lua52 ${IL}/tests/il_target_lua52.c ${IL}/tests/il_patch_site.S ${IL_LUA52_SOURCES})
+target_include_directories(il_target_lua52 PRIVATE ${lua52_SOURCE_DIR}/src)
+target_compile_definitions(il_target_lua52 PRIVATE LUA_COMPAT_ALL LUA_USE_LINUX) # like Lua's own makefile
+target_link_options(il_target_lua52 PRIVATE -Wl,-z,notext)
+target_link_libraries(il_target_lua52 PRIVATE m dl)
+
+foreach(test platform ini ini_util assembly_writer) # loader_test pins the Windows launch code
+	il_test_exe(unit_${test} ${IL}/tests/unit/${test}_test.cpp)
+	target_include_directories(unit_${test} PRIVATE ${IL_COMMON_INCLUDES} ${IL}/tests/unit
+		${IL}/InfinityLoaderDLL/source/InfinityLoaderDLL ${IL}/InfinityLoaderDLL/headers/InfinityLoaderDLL)
+	target_compile_definitions(unit_${test} PRIVATE SHARED_MEMORY_DLL_HOST)
+	target_link_libraries(unit_${test} PRIVATE dl) # glibc 2.28 keeps dlopen in libdl
+	target_compile_options(unit_${test} PRIVATE ${IL_COVERAGE_FLAG})
+	target_link_options(unit_${test} PRIVATE ${IL_COVERAGE_FLAG})
+endforeach()
+target_link_libraries(unit_ini PRIVATE InfinityLoaderCommon)
+target_link_libraries(unit_ini_util PRIVATE InfinityLoaderCommon InfinityLoaderUtil)
+target_link_libraries(unit_assembly_writer PRIVATE InfinityLoaderCommon)
+
+# One table, scenarios and units, with the xfail handling, like on Windows.
+add_test(NAME e2e COMMAND Python3::Interpreter ${IL}/tests/run_e2e.py ${CMAKE_INSTALL_PREFIX}/EEex/loader ${CMAKE_BINARY_DIR}/test)

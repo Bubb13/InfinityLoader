@@ -21,6 +21,7 @@ static const char FIXTURE[] =
 	"Bad=12x\n"
 	"True=1\n"
 	"False=0\n"
+	"Crlf=value\r\n"
 	"\n"
 	"[  Other Section  ]\n"
 	"Key=other\n";
@@ -52,6 +53,7 @@ static void all() {
 	CHECK("quotes_stripped", str(TEXT("General"), TEXT("Quoted")) == TEXT("  keep inner spaces  "));
 	CHECK("no_inline_comments", str(TEXT("General"), TEXT("Inline")) == TEXT("value ; not a comment"));
 	CHECK("duplicate_key_first_wins", str(TEXT("General"), TEXT("Dup")) == TEXT("first"));
+	CHECK("crlf_stripped", str(TEXT("General"), TEXT("Crlf")) == TEXT("value"));
 	CHECK("section_name_trimmed", str(TEXT("Other Section"), TEXT("Key")) == TEXT("other"));
 
 	bool filled = true;

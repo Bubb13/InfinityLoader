@@ -14,13 +14,18 @@ make = "*"
 patchelf = "*"
 gxx_linux-64 = "14.*"
 sysroot_linux-64 = "2.28.*"
+gcovr = "*"
 
 [target.linux-64.tasks]
-configure = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"
+configure = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/stage"
 build = { cmd = "cmake --build build", depends-on = ["configure"] }
-test = { cmd = "ctest --test-dir build --output-on-failure", depends-on = ["build"] }
-stage = { cmd = "rm -rf build/stage && cmake --install build --prefix build/stage", depends-on = ["build"] }
+stage = { cmd = "rm -rf build/stage && cmake --install build", depends-on = ["build"] }
+test = { cmd = "ctest --test-dir build --output-on-failure", depends-on = ["stage"] }
 check-deps = { cmd = "bash scripts/check_linux_deps.sh build/stage", depends-on = ["stage"] }
+# Not a gate (like the Windows OpenCppCoverage step): an instrumented Debug build in build/cov, the suite against
+# it, and a gcov report of our own code. Processes the suite kills (until) or that crash write no .gcda.
+cov-build = "cmake -B build/cov -G Ninja -DCMAKE_BUILD_TYPE=Debug -DIL_COVERAGE=ON -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/cov/stage && cmake --build build/cov && rm -rf build/cov/stage && cmake --install build/cov"
+coverage = { cmd = "find build/cov -name '*.gcda' -delete; python tests/run_e2e.py build/cov/stage/EEex/loader build/cov/test; mkdir -p build/cov/report && gcovr --gcov-executable x86_64-conda-linux-gnu-gcov --root . --object-directory build/cov --filter 'Infinity[A-Za-z]*/' --filter 'Lua(Provider52|JITProvider|BindingsCore)/' --exclude '.*/(asmjit|asmtk)/' --txt build/cov/report/summary.txt --markdown build/cov/report/summary.md --html-details build/cov/report/index.html && cat build/cov/report/summary.txt", depends-on = ["cov-build"], env = { IL_E2E_OUT = "build/cov/e2e" } }
 package = { cmd = "mkdir -p dist && tar -C build/stage -czf dist/InfinityLoader-linux-x64.tar.gz EEex", depends-on = ["check-deps"] }
 # Windows regression check under a pinned portable Wine, against the CI-built Windows binaries.
 setup-wine = { cmd = "bash -c 'test -x build/wine/bin/wine && exit 0; set -e; rm -rf build/wine.tmp; mkdir -p build/wine.tmp; f=build/wine.tar.xz; curl -fL -o $f \"$WINE_URL\"; echo \"$WINE_SHA256  $f\" | sha256sum -c; tar -xJf $f --strip-components=1 -C build/wine.tmp; rm -rf $f build/wine; mv build/wine.tmp build/wine'", env = { WINE_URL = "https://github.com/Kron4ek/Wine-Builds/releases/download/11.23/wine-11.23-amd64-wow64.tar.xz", WINE_SHA256 = "9f5cda8a0f5f8ca0e08337fd133952ae49f0eddf9f63a6879ccec47cdfcc294d" } }

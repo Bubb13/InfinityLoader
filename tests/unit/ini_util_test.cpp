@@ -103,6 +103,14 @@ static void testOperations() {
 	a = base + 19; CHECK("op_write_bytes_bad_hex_fails", !ops(TEXT("WRITE BYTES ZZ"), a));
 }
 
+#ifdef _WIN32 // CACHED_ADDRESS(ES)_KEY, as narrow literals for the fixture
+#define CACHED "CachedAddress"
+#define CACHED_LIST "CachedAddresses"
+#else
+#define CACHED "CachedOffset"
+#define CACHED_LIST "CachedOffsets"
+#endif
+
 static const char PATTERNS[] =
 	"[Value]\nValue=4096\n"
 	"[Values]\nType=LIST\nValues=1,2,3\n"
@@ -111,9 +119,9 @@ static const char PATTERNS[] =
 	"[Missing]\nPattern=FFFFFFFF\n"
 	"[Single]\nPattern=CAFE\nOperations=ADD 2\n"
 	"[List]\nType=LIST\nPattern=DEC0AD0B\n"
-	"[Cached]\nCachedAddress=1234\nPattern=FFFFFFFF\n"
-	"[CachedList]\nType=LIST\nCachedAddresses=5,6\nPattern=FFFFFFFF\n"
-	"[NoCache]\nNoCache=1\nCachedAddress=1234\nPattern=CAFE\n"
+	"[Cached]\n" CACHED "=1234\nPattern=FFFFFFFF\n"
+	"[CachedList]\nType=LIST\n" CACHED_LIST "=5,6\nPattern=FFFFFFFF\n"
+	"[NoCache]\nNoCache=1\n" CACHED "=1234\nPattern=CAFE\n"
 	"[Unsupported]\nUnsupported=1\nPattern=FFFFFFFF\n"
 	"[Switch]\nExeSwitch=1\nExeSwitchAlias=game.exe:g\n"
 	"[!ExeSwitch-g-Switch]\nValue=77\n"
@@ -161,19 +169,28 @@ static void testFindPattern() {
 	attemptUseCached = false;
 	uintptr_t cached = 0;
 	CHECK("pattern_single_ops", find(TEXT("Single"), h) == 0 && sharedState.GetSinglePatternValue(h) == base + 22);
-	CHECK("pattern_single_cached", !GetINIUIntPtrDef(ini, TEXT("Single"), TEXT("CachedAddress"), 0, cached)
+#ifdef _WIN32
+	CHECK("pattern_single_cached", !GetINIUIntPtrDef(ini, TEXT("Single"), CACHED_ADDRESS_KEY, 0, cached)
 		&& cached == base + 22);
+#else
+	// This shared state has no image (ImageBase() 0), so text lies outside it and isn't cached; e2e covers the rest
+	CHECK("pattern_single_not_cached", !GetINIUIntPtrDef(ini, TEXT("Single"), CACHED_ADDRESS_KEY, 0, cached) && cached == 0);
+#endif
 	CHECK("pattern_list_found", find(TEXT("List"), h) == 0 && !listOf(h).empty() && listOf(h)[0] == base + 8);
 	CHECK("list_stays_in_section", (listOf(h) == std::vector<uintptr_t>{ base + 8, base + 40 }));
 	String cachedList;
-	CHECK("pattern_list_cached", !GetINIStrDef(ini, TEXT("List"), TEXT("CachedAddresses"), TEXT(""), cachedList)
+#ifdef _WIN32
+	CHECK("pattern_list_cached", !GetINIStrDef(ini, TEXT("List"), CACHED_ADDRESSES_KEY, TEXT(""), cachedList)
 		&& cachedList.starts_with(UIntPtrToDecStr(base + 8) + TEXT(",")));
+#else
+	CHECK("pattern_list_not_cached", !GetINIStrDef(ini, TEXT("List"), CACHED_ADDRESSES_KEY, TEXT(""), cachedList) && cachedList.empty());
+#endif
 
 	attemptUseCached = true;
 	CHECK("pattern_from_cache", find(TEXT("Cached"), h) == 0 && sharedState.GetSinglePatternValue(h) == 1234);
 	CHECK("pattern_list_from_cache", find(TEXT("CachedList"), h) == 0 && (listOf(h) == std::vector<uintptr_t>{ 5, 6 }));
 	CHECK("pattern_no_cache", find(TEXT("NoCache"), h) == 0 && sharedState.GetSinglePatternValue(h) == base + 20
-		&& !GetINIUIntPtrDef(ini, TEXT("NoCache"), TEXT("CachedAddress"), 0, cached) && cached == 1234);
+		&& !GetINIUIntPtrDef(ini, TEXT("NoCache"), CACHED_ADDRESS_KEY, 0, cached) && cached == 1234);
 }
 
 static void all() {

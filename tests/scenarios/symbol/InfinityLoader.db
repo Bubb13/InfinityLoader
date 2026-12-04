@@ -1,0 +1,12 @@
+[IL_Sym]
+Symbol=il::sym()
+
+[IL_SymC]
+Symbol=il_after_lua_init
+
+[IL_SymOps]
+Symbol=il::sym()
+Operations=ADD 1
+
+[IL_Libc]
+Symbol=fclose

@@ -22,5 +22,6 @@ def setup(d):
 
 
 def check(d, env):
-    got = sorted(p.name for p in (d / "scripts" / "override").iterdir())
-    return [] if got == ["EEex_Main.lua", "il_dlc.lua"] else [f"override/ holds {got}"]
+    # Lowercased: a case-folding game partition (the Deck's /mnt/modbox) may store the names lowercase
+    got = sorted(p.name.lower() for p in (d / "scripts" / "override").iterdir())
+    return [] if got == ["eeex_main.lua", "il_dlc.lua"] else [f"override/ holds {got}"]

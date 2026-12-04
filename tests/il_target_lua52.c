@@ -30,8 +30,13 @@ struct marker {
 
 // Offsets: magic 0, state 16, m 24, f 32, then function i at 40 + 8*i (run_e2e.py's lua52_db()).
 #define X(name) (void (*)(void))name,
+#ifdef _WIN32
 #pragma section(".text", read, execute)
-__declspec(allocate(".text")) const struct marker il_lua52_marker = { "IL-E2E-LUA52-1", &g_L, malloc, free,
+#define IL_TEXT __declspec(allocate(".text"))
+#else
+#define IL_TEXT __attribute__((section(".text.il_e2e,\"ax\",@progbits#"))) // see il_target.c
+#endif
+IL_TEXT const struct marker il_lua52_marker = { "IL-E2E-LUA52-1", &g_L, malloc, free,
 #include "il_lua52_funcs.h"
 };
 #undef X
