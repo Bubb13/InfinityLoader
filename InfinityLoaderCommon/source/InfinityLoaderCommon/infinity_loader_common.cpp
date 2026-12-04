@@ -711,10 +711,10 @@ EXPORT DWORD SetINIStr(const String& iniPath, const TCHAR *const section, const 
 
 static String getMyFolder() {
 	const String myPath = getMyPath();
-	return myPath.substr(0, myPath.length() - (myPath.length() - myPath.find_last_of('\\')) + 1);
+	return myPath.substr(0, myPath.length() - (myPath.length() - myPath.find_last_of(PATH_SEP)) + 1);
 }
 
-static String getMyPath() {
+String getMyPath() {
 	TCHAR fileName[MAX_PATH];
 	GetModuleFileName(NULL, fileName, MAX_PATH);
 	return String{ fileName };
@@ -722,14 +722,14 @@ static String getMyPath() {
 
 static String getWorkingFolder() {
 #ifndef UNICODE
-	return std::filesystem::current_path().string().append(TEXT("\\"));
+	return std::filesystem::current_path().string().append(PATH_SEP);
 #else
-	return std::filesystem::current_path().wstring().append(TEXT("\\"));
+	return std::filesystem::current_path().wstring().append(PATH_SEP);
 #endif
 }
 
 static StringA getWorkingFolderA() {
-	return std::filesystem::current_path().string().append("\\");
+	return std::filesystem::current_path().string().append(PATH_SEP_A);
 }
 
 static String getINIPath() {

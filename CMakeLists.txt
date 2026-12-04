@@ -20,6 +20,10 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(CMAKE_SKIP_RPATH ON) # patchelf sets $ORIGIN; the conda gcc specs inject an env rpath otherwise
+# MSVC keywords: `unsigned __int16` needs macros, and pointers.h is included before any shared header.
+add_compile_definitions(__cdecl= __stdcall= __fastcall= __int8=char __int16=short __int32=int "__int64=long long")
+# MSVC accepts `LuaMode LuaMode();` in a class; GCC calls the type/member name clash an error.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
 
 find_program(PATCHELF patchelf REQUIRED)
 set(IL ${CMAKE_SOURCE_DIR})
@@ -99,7 +103,9 @@ foreach(provider LuaProvider52 LuaJITProvider)
 	il_module(${provider} SHARED LuaProvider ${subdir} ${IL_SRC})
 	target_include_directories(${provider} PRIVATE ${IL}/${provider}/header/include ${IL}/${provider}/header/${provider})
 	target_compile_definitions(${provider} PRIVATE LUA_PROVIDER_EXPORT SHARED_MEMORY_DLL)
-	target_compile_options(${provider} PRIVATE -masm=intel)
+	# lua.h redeclares the exported LUA_* globals with __declspec(dllexport); lua_provider_api_core.h exports them.
+	# An option, not a definition: CMake drops function-style definitions.
+	target_compile_options(${provider} PRIVATE -masm=intel "-D__declspec(x)=")
 	target_link_libraries(${provider} PRIVATE InfinityLoaderCommon)
 endforeach()
 

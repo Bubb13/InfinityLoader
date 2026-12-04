@@ -3,7 +3,9 @@
 
 #include "opaque_object.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 class SharedIO {
 private:

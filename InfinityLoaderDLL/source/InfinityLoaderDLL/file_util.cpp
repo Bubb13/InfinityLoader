@@ -3,11 +3,15 @@
 #include <filesystem>
 #include <string>
 
+#ifdef _WIN32
 #include <ShlObj_core.h> // Has to be before `infinity_loader_common_api.h` because its Print() macro conflicts
+#endif
 
 #include "infinity_loader_common_api.h"
 
+#ifdef _WIN32
 #include <tchar.h>
+#endif
 
 #include "unzip.h"
 
@@ -23,6 +27,7 @@ String sScriptFolder;
 
 static DWORD getWriteableDirectory(String& out)
 {
+#ifdef _WIN32
 	TCHAR buffer[MAX_PATH];
 
 	// `SHGetKnownFolderPath()` is better, but engine uses `SHGetFolderPath()`
@@ -35,6 +40,18 @@ static DWORD getWriteableDirectory(String& out)
 
 	out = buffer;
 	return ERROR_SUCCESS;
+#else
+	// Where the Linux engine keeps its user data
+	const char* home = getenv("HOME");
+	if (home == nullptr)
+	{
+		FPrint("[!][InfinityLoaderDLL.dll] getWriteableDirectory() - HOME is not set\n");
+		return -1;
+	}
+
+	out = String{ home }.append("/.local/share");
+	return ERROR_SUCCESS;
+#endif
 }
 
 #ifndef UNICODE
@@ -72,6 +89,7 @@ void iterateMatchingFilesInFolder(const String& sPath, std::function<void(const 
 
 #undef pathString
 
+#ifdef UNICODE
 static voidpf ZCALLBACK wchar_zopen_file(voidpf opaque, const char* filename, int mode)
 {
 	const wchar_t* path = reinterpret_cast<const wchar_t*>(filename);
@@ -96,6 +114,7 @@ static voidpf ZCALLBACK wchar_zopen_file(voidpf opaque, const char* filename, in
 
 	return _wfopen(path, modeStr);
 }
+#endif
 
 static unzFile openZip(const TCHAR* sFilePath)
 {
@@ -307,8 +326,8 @@ DWORD initScriptFolder()
 
 DWORD prepareExtenderScripts(const String* sEngineName)
 {
-	const String scriptFolderPath = String{ workingFolder() }.append(sScriptFolder).append(TEXT("\\"));
-	const String scriptFolderOverridePath = String{ scriptFolderPath }.append(TEXT("override\\"));
+	const String scriptFolderPath = String{ workingFolder() }.append(sScriptFolder).append(PATH_SEP);
+	const String scriptFolderOverridePath = String{ scriptFolderPath }.append(TEXT("override") PATH_SEP);
 
 	TryRetDefErrCode( createDirectory(scriptFolderPath) );
 	TryRetDefErrCode( createDirectory(scriptFolderOverridePath) );
@@ -319,13 +338,13 @@ DWORD prepareExtenderScripts(const String* sEngineName)
 
 		if (getWriteableDirectory(writeableDirectory) == ERROR_SUCCESS)
 		{
-			const String writableDirectoryZips = String{ writeableDirectory }.append(TEXT("\\")).append(*sEngineName).append(TEXT("\\*.zip"));
+			const String writableDirectoryZips = String{ writeableDirectory }.append(PATH_SEP).append(*sEngineName).append(PATH_SEP TEXT("*.zip"));
 			checkFolderForZips(writableDirectoryZips, scriptFolderOverridePath);
 		}
 
 		checkFolderForZips(workingFolder() + TEXT("*.zip"), scriptFolderOverridePath);
-		checkFolderForZips(workingFolder() + TEXT("dlc\\*.zip"), scriptFolderOverridePath);
-		checkFolderForZips(workingFolder() + TEXT("workshop\\*.mod"), scriptFolderOverridePath);
+		checkFolderForZips(workingFolder() + TEXT("dlc") PATH_SEP TEXT("*.zip"), scriptFolderOverridePath);
+		checkFolderForZips(workingFolder() + TEXT("workshop") PATH_SEP TEXT("*.mod"), scriptFolderOverridePath);
 	}
 
 	return ERROR_SUCCESS;

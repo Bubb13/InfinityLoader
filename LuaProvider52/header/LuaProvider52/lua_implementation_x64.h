@@ -259,7 +259,11 @@ union Closure
 struct lua_longjmp
 {
 	lua_longjmp* previous;
+#ifdef _WIN32
 	_SETJMP_FLOAT128 b[16];
+#else
+	jmp_buf b;
+#endif
 	volatile int status;
 };
 

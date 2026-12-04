@@ -8,7 +8,9 @@
 #include "opaque_object_api.h"
 #include "shared_state_mapped_memory_types_api.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 enum class LuaMode {
 	INTERNAL,

@@ -42,7 +42,7 @@ std::unordered_map<StringA, LoadedBindings> loadedBindingsMap{};
 StringA earlyPrintPrefix;
 StringA extenderName;
 StringA luaGlobalsPrefix;
-#define prefixed(str) std::format("{}"##str, luaGlobalsPrefix).c_str()
+#define prefixed(str) std::format("{}" str, luaGlobalsPrefix).c_str()
 
 ////////////////////////////////
 // Unhandled Exception Filter //
@@ -304,7 +304,7 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 	// Find patterns in extra database files //
 	///////////////////////////////////////////
 
-	const String sDbGlob = String{ workingFolder() }.append(getScriptFolder()).append(TEXT("\\extra_pattern_dbs\\*.db"));
+	const String sDbGlob = String{ workingFolder() }.append(getScriptFolder()).append(PATH_SEP TEXT("extra_pattern_dbs") PATH_SEP TEXT("*.db"));
 
 	iterateMatchingFilesInFolder(sDbGlob, [&](const String& sDbPath) {
 		if (const DWORD tempReturnVal = findPatternsInDB(sDbPath, sectionPtr, sectionSize)) {
@@ -772,7 +772,7 @@ static int read32Lua(lua_State* L) {
 	return 1;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int read64Lua(lua_State* L) {
 	lua_pushinteger(L, *reinterpret_cast<__int64*>(lua_tointeger(L, 1)));
 	return 1;
@@ -821,7 +821,7 @@ static int readU32Lua(lua_State* L) {
 	return 1;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int readU64Lua(lua_State* L) {
 	lua_pushinteger(L, *reinterpret_cast<unsigned __int64*>(lua_tointeger(L, 1)));
 	return 1;
@@ -1007,7 +1007,7 @@ static int write32Lua(lua_State* L) {
 	return 0;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int write64Lua(lua_State* L) {
 	castLuaIntArg(2, __int64, Int64, val)
 	*reinterpret_cast<__int64*>(lua_tointeger(L, 1)) = val;
@@ -1589,7 +1589,7 @@ static void initLuaState(lua_State *const L) {
 	lua_pushinteger(L, sizeof(void*));
 	lua_setglobal(L, prefixed("PtrSize"));
 
-#if _WIN64
+#if defined(_WIN64) || defined(__x86_64__)
 	lua_pushstring(L, "x86-64");
 #elif _WIN32
 	lua_pushstring(L, "x86");
@@ -1639,7 +1639,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ProcessThreadQueue"), processThreadQueueLua);
 	exposeToLua(L, prefixed("Read16"), read16Lua);
 	exposeToLua(L, prefixed("Read32"), read32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("Read64"), read64Lua);
 #endif
 	exposeToLua(L, prefixed("Read8"), read8Lua);
@@ -1647,7 +1647,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ReadPtr"), readPointerLua);
 	exposeToLua(L, prefixed("ReadU16"), readU16Lua);
 	exposeToLua(L, prefixed("ReadU32"), readU32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("ReadU64"), readU64Lua);
 #endif
 	exposeToLua(L, prefixed("ReadU8"), readU8Lua);
@@ -1667,7 +1667,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ToDecStr"), toDecimalStringLua);
 	exposeToLua(L, prefixed("Write16"), write16Lua);
 	exposeToLua(L, prefixed("Write32"), write32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("Write64"), write64Lua);
 #endif
 	exposeToLua(L, prefixed("Write8"), write8Lua);
@@ -1892,8 +1892,8 @@ static DWORD initLua(bool bFromPatch = false) {
 		// memory allocated during initialization results in the wrong heap
 		// being modified.
 
-		fillExportedPointerCleanup(TEXT("Hardcoded_free"), p_free, free);
-		fillExportedPointerCleanup(TEXT("Hardcoded_malloc"), p_malloc, malloc);
+		fillExportedPointerCleanup(TEXT("Hardcoded_free"), p_free, reinterpret_cast<void*>(free));
+		fillExportedPointerCleanup(TEXT("Hardcoded_malloc"), p_malloc, reinterpret_cast<void*>(malloc));
 
 		if (luaMode() == LuaMode::REPLACE_INTERNAL_WITH_EXTERNAL) {
 			callScriptFile(L, prefixed("EarlyMain"));
@@ -1999,7 +1999,7 @@ static DWORD setUpLuaInitialization(void* sectionPtr, DWORD sectionSize) {
 			return -1;
 		}
 		uintptr_t winMainPatchAddress = sharedState().GetSinglePatternValue(winMainPatchAddressHandle);
-		writeCallHookProcAfterCall(writer, curAllocatedPtr, winMainPatchAddress, winMainHook);
+		writeCallHookProcAfterCall(writer, curAllocatedPtr, winMainPatchAddress, reinterpret_cast<void*>(winMainHook));
 	}
 
 	// Initialize code that tracks patterns and exports them to Lua
@@ -2007,12 +2007,12 @@ static DWORD setUpLuaInitialization(void* sectionPtr, DWORD sectionSize) {
 
 	// Write Lua initialization hook
 	if (LuaMode luaMode = luaMode(); luaMode == LuaMode::INTERNAL) {
-		TryRetErr( writeInternalPatch(writer, curAllocatedPtr, initLuaPatch) )
+		TryRetErr( writeInternalPatch(writer, curAllocatedPtr, reinterpret_cast<void*>(initLuaPatch)) )
 		return ERROR_SUCCESS;
 	}
 	else if (luaMode == LuaMode::REPLACE_INTERNAL_WITH_EXTERNAL) {
 		TryRetErr( initLua() );
-		return writeInternalPatch(writer, curAllocatedPtr, delayedMainCall);
+		return writeInternalPatch(writer, curAllocatedPtr, reinterpret_cast<void*>(delayedMainCall));
 	}
 	else {
 		return initLua();

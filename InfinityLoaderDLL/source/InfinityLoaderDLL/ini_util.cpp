@@ -384,7 +384,7 @@ static bool handlePatternOperations(String iniCategoryName, String operationsStr
 			{
 				*back = *reinterpret_cast<__int32*>(*back);
 			}
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 			else if (arg1 == TEXT("QWORD"))
 			{
 				*back = *reinterpret_cast<__int64*>(*back);
@@ -447,7 +447,7 @@ static bool handlePatternOperations(String iniCategoryName, String operationsStr
 				{
 					*reinterpret_cast<__int32*>(*back) = static_cast<__int32>(arg2Dec);
 				}
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 				else if (arg1 == TEXT("QWORD"))
 				{
 					*reinterpret_cast<__int64*>(*back) = static_cast<__int64>(arg2Dec);

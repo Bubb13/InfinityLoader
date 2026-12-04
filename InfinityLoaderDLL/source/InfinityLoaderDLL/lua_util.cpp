@@ -21,8 +21,8 @@ bool callScriptFile(lua_State* L, const char* fileName)
 	const StringA fileNameWithExtension = StringA{ fileName }.append(".lua");
 	const String fileNameWithExtensionT = StrAToStr(fileNameWithExtension);
 
-	const String scriptFolderRoot = String{ workingFolder() }.append(getScriptFolder()).append(TEXT("\\"));
-	const String scriptFileOverride = String{ scriptFolderRoot }.append(TEXT("override\\")).append(fileNameWithExtensionT);
+	const String scriptFolderRoot = String{ workingFolder() }.append(getScriptFolder()).append(PATH_SEP);
+	const String scriptFileOverride = String{ scriptFolderRoot }.append(TEXT("override") PATH_SEP).append(fileNameWithExtensionT);
 
 	if (std::filesystem::exists(scriptFileOverride))
 	{

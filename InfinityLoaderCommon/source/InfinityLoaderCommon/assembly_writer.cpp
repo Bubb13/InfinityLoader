@@ -179,7 +179,7 @@ EXPORT void AssemblyWriter::WriteBytesToBuffer(size_t numBytes, ...) {
 	va_list args;
 	va_start(args, numBytes);
 	for (size_t i = 0; i < numBytes; ++i) {
-		unsigned char byte = va_arg(args, unsigned char);
+		unsigned char byte = static_cast<unsigned char>(va_arg(args, int)); // varargs promote to int
 		data->buffer[data->curI++] = byte;
 		++data->curMemAddress;
 	}

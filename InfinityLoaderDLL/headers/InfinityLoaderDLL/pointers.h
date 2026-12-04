@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include <cstddef>
+
 typedef void (__cdecl* type_free)(void* memblock);
 extern type_free p_free;
 
