@@ -249,7 +249,7 @@ A failing unit test on untouched code is an `xfail` with a note, the same rule a
 - **CI time:** ~25 scenarios × a few seconds natively. Wine is slower; the first `wineboot` stays outside the timeouts, as in 1b.
 
 ## Not covered (deliberately)
-`LuaGlobalsPrefix`/`ExtenderName` overrides, `TargetSpawnsConsole`/`KeepConsoleAttached`/console behaviour (a Windows-only exclusion in Phase 3), `Print`/`PrintErr` output (log-only), `MessageBoxInternal`, `RtlAddFunctionTable`, `Hardcoded_WinMainPatchLocation`, EEex.dll itself (needs the game, Phase 4). Unit tests for code that only exists after the port (the `.symtab` resolver, the base-relative cache): Phase 3. A coverage threshold: decided once the baseline number exists.
+`LuaGlobalsPrefix`/`ExtenderName` overrides, `TargetSpawnsConsole`/`KeepConsoleAttached`/console behaviour (a Windows-only exclusion in Phase 3), `Print`/`PrintErr` output (log-only), `MessageBoxInternal`, `RtlAddFunctionTable`, EEex.dll itself (needs the game, Phase 4). Unit tests for code that only exists after the port (the `.symtab` resolver, the base-relative cache): Phase 3. A coverage threshold: decided once the baseline number exists.
 
 ## As built
 Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi run test-wine` on the Deck.
@@ -258,9 +258,10 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 |---|---|---|
 | `unit/assembly_writer` | PASS (16) | PASS |
 | `unit/ini` | PASS (26) | XFAIL: `get_long` |
-| `unit/ini_util` | XFAIL: `op_write_bytes_bad_hex_fails`, `find_stays_in_section` | XFAIL: same |
-| `api-bits`, `api-jit`, `api-lua`, `api-memory`, `api-modules`, `api-patterns` | PASS | PASS |
-| `bindings`, `internal`, `replace-internal` | PASS | PASS |
+| `unit/ini_util` | XFAIL: `op_write_bytes_bad_hex_fails`, `find_stays_in_section`, `list_stays_in_section` | XFAIL: same |
+| `api-bits`, `api-exports`, `api-jit`, `api-lua`, `api-memory`, `api-modules`, `api-patterns` | PASS | PASS |
+| `bindings`, `bindings-luajit`, `internal`, `replace-internal`, `winmain-hook` | PASS | PASS |
+| `print-replacement` | XFAIL | PASS (its `il.log` check is Windows-only) |
 | `cache-mtime`, `cmdline-logfile`, `crash`, `exe-switch`, `exe-switch-global`, `external`, `extra-dbs` | PASS | PASS |
 | `pattern-list`, `pattern-ops`, `pattern-values`, `scripts-override`, `zip-support` | PASS | PASS |
 | `fail-missing-exe` | PASS | PASS |
@@ -269,10 +270,12 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 **xfails** (`tests/unit/xfail.toml`):
 - `ini_util/op_write_bytes_bad_hex_fails` (all envs): `WRITE BYTES` with bad hex logs the error but `handlePatternOperations` returns success (`return true` without `result = false`).
 - `ini_util/find_stays_in_section` (all envs): `findByteList` bounds the start of a match, not its end, so a match may run past the section.
+- `ini_util/list_stays_in_section` (all envs): the LIST rescan passes the full `sectionSize` from each later start (`ini_util.cpp:662`), so `findINICategoryPattern` returns a match past the section.
+- `print-replacement` (Windows): `temporaryPrintReplacementLua` passes the arg index to `lua_typename()`, which wants a type tag, so a table arg is reported as `userdata`.
 - `ini/get_long` (Wine): Wine truncates a profile value longer than the 1024-char buffer without setting `ERROR_MORE_DATA`. `GetINIStr` only retries when `ProtonCompatibility` is set (`infinity_loader_common.cpp:632`). Phase 3's reader must return the whole value.
 
 **Suspected bugs that did not show:**
-- `pattern-list` gets 3 hits, not 4. The LIST rescan's over-read (`findByteList(curAddress, sectionSize, …)`) is real, but it can't reach the `.rdata` copy. `ini_util_test` pins the over-read as an xfail: `find_stays_in_section`.
+- `pattern-list` gets 3 hits, not 4. The LIST rescan's over-read (`findByteList(curAddress, sectionSize, …)`) is real, but it can't reach the `.rdata` copy. `ini_util_test` pins both over-reads as xfails: `find_stays_in_section` and `list_stays_in_section`.
 
 **Differences from the plan above:**
 - The INI golden table is in `tests/unit/ini_test.cpp`, not a separate `ini_cases.txt`, and it skips duplicate sections and `;` lines (behaviour not pinned down). An empty value reads as unset, the same as a missing key.
@@ -286,6 +289,8 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 - `api-jit`'s `code_protection` rewrites a byte with its own value, so it proves only that the protection calls work and the page stays readable. `pattern-ops` proves a real write through `DISABLE_CODE_PROTECTION`.
 - `cmdline-logfile/check.py` looks for the literal `[InfinityLoader.exe]`; Phase 3 changes it for the Linux loader name.
 - Step 1's `git mv tests/fixture` was committed together with the rewrite of its files (2b84467), so git sees only `InfinityLoader.db` as a rename.
+- `winmain-hook` proves the log redirect by the target's own `target_log.txt` not being written. The shim's line doesn't reach `il.log` even natively: the DLL has detached from the console by then (open question, not an xfail).
+- `api-exports` calls the `Hardcoded_*` entry points through a JIT stub; `newLuaState` on the main thread logs the expected "more than once" line.
 - The CI `wine` job needs no display or extra host libs beyond `libfreetype6 libfontconfig1 libgnutls30t64`.
 
 **Gate bites** (step 8, local throwaway edits under Wine):
@@ -295,15 +300,19 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 - an `[!]` line outside `allow_log` fails `judge()` (checked directly, because DLL log lines don't reach `il.log` under Wine);
 - a failing unit check gives FAIL (seen for real: `unit/ini` on Windows in run 47226609828, `get_long` under Wine before its xfail).
 
-**Coverage** (OpenCppCoverage, line rate; not a gate). CI run 47230055756, merged over the unit tests and every scenario.
+**Coverage** (OpenCppCoverage, line rate; not a gate), merged over the unit tests and every scenario. Baseline: CI run 47230055756. Follow-up: CI run 47295012747.
 
-| Module | Lines |
-|---|---|
-| InfinityLoader.exe | 65.1% (136/209) |
-| InfinityLoaderCommon.dll | 82.1% (664/809) |
-| InfinityLoaderDLL.dll (without asmjit/asmtk) | 74.9% (1074/1433) |
-| InfinityLoaderUtil.dll (crash handler) | 7.4% (5/68) |
-| LuaProvider.dll (one row for both providers: same file name) | 64.8% (158/244) |
-| LuaBindingsCore.dll, LuaBindings.dll | 0%: under the debugger `bindings` times out (120 s) before the bindings run |
+The report leaves out third-party code (`lib_source`, asmjit, asmtk), the generated `LuaBindings.dll` (222k lines; instrumenting it also made `bindings` time out) and `crash_handler.cpp` (Windows never calls the unhandled-exception filter while a debugger is attached). Unit tests build with `/Od` so their lines match the source. The summary's total counts each source file once, a line covered if any module copy ran it.
 
-Under the debugger two scenarios fail, which is why coverage doesn't gate: `crash` never writes `InfinityLoader_Crash_0.log` (the crash path changes, `exceptionFilter`), hence the low InfinityLoaderUtil number, and `bindings` times out. Both pass in the gating run.
+| Module | Baseline | Follow-up |
+|---|---|---|
+| InfinityLoader.exe | 65.1% (136/209) | 65.1% (136/209) |
+| InfinityLoaderCommon.dll | 82.1% (664/809) | 82.7% (669/809) |
+| InfinityLoaderDLL.dll (without asmjit/asmtk) | 74.9% (1074/1433) | 86.9% (1272/1464) |
+| InfinityLoaderUtil.dll (without the crash handler) | 7.4% (5/68) | 100% (5/5) |
+| LuaProvider.dll (both providers: same file name) | 64.8% (158/244) | 73.7% (331/449) |
+| LuaBindingsCore.dll | 0% (timed out) | 63.0% (542/860) |
+| **total, without LuaBindingsCore** (like for like) | 74.4% (2147/2886) | 82.5% (2407/2917) |
+| **total** | n/a | 78.1% (2949/3777) |
+
+What is left is mostly error branches that need fault injection (failed allocations, Win32 calls that fail, malformed INI and db input past the cases above) and tolua operator events and `tolua_is` overload checks that need a binding class with operators. `crash` still fails under the debugger; it passes in the gating run.
