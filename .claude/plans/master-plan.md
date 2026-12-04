@@ -244,7 +244,7 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
   - `InfinityLoaderCommon/headers/common/platform_linux.h`
   - `scripts/check_linux_deps.sh`
   - `scripts/generate_linux_db.py`
-  - `tests/il_target.c`, `tests/fixture/`, `tests/run_e2e.py`, CTest
+  - `tests/il_target.c`, `tests/fixture/` (now `tests/scenarios/external/`), `tests/run_e2e.py`, CTest
   - Phase 1c: `tests/scenarios/<name>/`, `tests/il_target_lua52.c` + its `ml64` patch site (`tests/il_patch_site.asm`), `tests/build_targets.py`, `tests/unit/`. Workflow job `wine`. As built: no `il_target_crash.c` (`il_target crash`) and no `gen_lua52_db.py` (in `run_e2e.py`).
   - `EEex-Core-Shared-Files/source/profiler_assembly.S`
   - `.github/workflows/build.yml`

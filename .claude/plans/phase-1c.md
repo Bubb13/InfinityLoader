@@ -280,6 +280,11 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 - `api-modules` looks up `lua_gettop` in the Lua library: the providers export C++-mangled names only.
 - `api-jit`: `JITAtInternal`'s check function returns `nil` to keep the address. Returning one re-relocates and loops.
 - `fail-missing-exe` has no `allow_log`: its line goes to stdout before `LogFile` takes over.
+- `assembly_writer_test` checks each primitive the hook uses (call/jmp near and far, push/pop, align/undo, arg immediates, flush), not the composed `writeCallHookProcAfterCall` sequence. The composed hook is proven end to end by `internal` and `replace-internal`.
+- `bindings` opens `"LuaBindings"`: the stage holds `v2.7.3.0/LuaBindings.dll`.
+- `api-jit`'s `code_protection` rewrites a byte with its own value, so it proves only that the protection calls work and the page stays readable. `pattern-ops` proves a real write through `DISABLE_CODE_PROTECTION`.
+- `cmdline-logfile/check.py` looks for the literal `[InfinityLoader.exe]`; Phase 3 changes it for the Linux loader name.
+- Step 1's `git mv tests/fixture` was committed together with the rewrite of its files (2b84467), so git sees only `InfinityLoader.db` as a rename.
 - The CI `wine` job needs no display or extra host libs beyond `libfreetype6 libfontconfig1 libgnutls30t64`.
 
 **Gate bites** (step 8, local throwaway edits under Wine):
@@ -298,6 +303,6 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 | InfinityLoaderDLL.dll (without asmjit/asmtk) | 74.9% (1074/1433) |
 | InfinityLoaderUtil.dll (crash handler) | 7.4% (5/68) |
 | LuaProvider.dll (one row for both providers: same file name) | 64.8% (158/244) |
-| LuaBindingsCore.dll, LuaBindings.dll | 0%: not explained yet; `bindings` passes in the gating run |
+| LuaBindingsCore.dll, LuaBindings.dll | 0%: under the debugger `bindings` times out (120 s) before the bindings run |
 
-The low InfinityLoaderUtil number is expected: under a debugger the crash path changes (`exceptionFilter`), which is why coverage doesn't gate.
+Under the debugger two scenarios fail, which is why coverage doesn't gate: `crash` never writes `InfinityLoader_Crash_0.log` (the crash path changes, `exceptionFilter`), hence the low InfinityLoaderUtil number, and `bindings` times out. Both pass in the gating run.
