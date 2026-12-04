@@ -258,7 +258,7 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 |---|---|---|
 | `unit/assembly_writer` | PASS (16) | PASS |
 | `unit/ini` | PASS (26) | XFAIL: `get_long` |
-| `unit/ini_util` | XFAIL: `op_write_bytes_bad_hex_fails` | XFAIL: same |
+| `unit/ini_util` | XFAIL: `op_write_bytes_bad_hex_fails`, `find_stays_in_section` | XFAIL: same |
 | `api-bits`, `api-jit`, `api-lua`, `api-memory`, `api-modules`, `api-patterns` | PASS | PASS |
 | `bindings`, `internal`, `replace-internal` | PASS | PASS |
 | `cache-mtime`, `cmdline-logfile`, `crash`, `exe-switch`, `exe-switch-global`, `external`, `extra-dbs` | PASS | PASS |
@@ -268,10 +268,11 @@ Baseline: CI run 47230055756, `windows` and `wine` jobs both green, plus `pixi r
 
 **xfails** (`tests/unit/xfail.toml`):
 - `ini_util/op_write_bytes_bad_hex_fails` (all envs): `WRITE BYTES` with bad hex logs the error but `handlePatternOperations` returns success (`return true` without `result = false`).
+- `ini_util/find_stays_in_section` (all envs): `findByteList` bounds the start of a match, not its end, so a match may run past the section.
 - `ini/get_long` (Wine): Wine truncates a profile value longer than the 1024-char buffer without setting `ERROR_MORE_DATA`. `GetINIStr` only retries when `ProtonCompatibility` is set (`infinity_loader_common.cpp:632`). Phase 3's reader must return the whole value.
 
 **Suspected bugs that did not show:**
-- `pattern-list` gets 3 hits, not 4. The LIST rescan's over-read (`findByteList(curAddress, sectionSize, …)`) is real, but it can't reach the `.rdata` copy. `ini_util_test` records the over-read: `find_straddling_end_matches_past_section`.
+- `pattern-list` gets 3 hits, not 4. The LIST rescan's over-read (`findByteList(curAddress, sectionSize, …)`) is real, but it can't reach the `.rdata` copy. `ini_util_test` pins the over-read as an xfail: `find_stays_in_section`.
 
 **Differences from the plan above:**
 - The INI golden table is in `tests/unit/ini_test.cpp`, not a separate `ini_cases.txt`, and it skips duplicate sections and `;` lines (behaviour not pinned down). An empty value reads as unset, the same as a missing key.

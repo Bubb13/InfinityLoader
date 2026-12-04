@@ -48,9 +48,8 @@ static void testFind() {
 	CHECK("find_end", find(buf, 16, TEXT("0F10"), at) && at == (uintptr_t)(buf + 14));
 	CHECK("find_wildcard", find(buf, 16, TEXT("05??07"), at) && at == (uintptr_t)(buf + 4));
 	CHECK("find_miss", !find(buf, 16, TEXT("0201"), at));
-	// The scan bounds the start, not the end, of a match: a pattern may run past the section. Here the bytes
-	// after the section stay inside buf, so the over-read is visible but harmless.
-	CHECK("find_straddling_end_matches_past_section", find(buf, 8, TEXT("0809"), at) && at == (uintptr_t)(buf + 7));
+	// A match must end inside the section. buf goes on past the 8-byte section, so an over-read is harmless here.
+	CHECK("find_stays_in_section", !find(buf, 8, TEXT("0809"), at));
 }
 
 static void testAlias() {
