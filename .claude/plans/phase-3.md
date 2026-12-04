@@ -290,7 +290,7 @@ If 1 or 2 fails, stop and ask. The fallbacks are an `__attribute__((constructor)
 - Packaging and release (Phase 5).
 
 ## As built
-Commits: `060a3ab` (port), `6966d72` (bindings skip), `b7deafa` (ci), then the validator follow-ups and these notes. Nothing is pushed yet, so **Windows and Wine CI haven't run**: before merging, they must compile the changed shared files with MSVC and reproduce the 1c table.
+Commits: `060a3ab` (port), `6966d72` (bindings skip), `b7deafa` (ci), then the validator follow-ups and these notes. Then `bd42b4d` (refuse ambiguous `Symbol=` names). CI run 47429849947 on `bd42b4d`: `windows`, `linux` and `wine` green (the Windows/Wine tables weren't diffed row by row against 1c).
 
 **Spike (step 2)**
 1. `__libc_start_main` interposer. Order: preload constructors → interposer → target constructors → `main`. It works on a pixi PIE (`@GLIBC_2.2.5`) and on the real `baldursgate` (`@GLIBC_2.34`).
@@ -356,6 +356,8 @@ Commits: `060a3ab` (port), `6966d72` (bindings skip), `b7deafa` (ci), then the v
 - **The loader fails loudly** when `libInfinityLoaderDLL.so` isn't in the working folder. ld.so would only warn, and the game would run unpatched.
 - **The pixi `coverage` task** doesn't copy bindings, because there are none on Linux.
 - **Commits:** one port commit instead of the planned two. The changes interleave in `CMakeLists.txt` and `platform_linux.h`.
+
+- **Ambiguous `Symbol=` names** (`bd42b4d`): a demangled name with more than one address (e.g. D0 deleting vs D1 complete destructor) is refused; use the mangled name. The real `baldursgate` has 1374 such names, so Phase 4's `generate_linux_db.py` must emit mangled names for them. Tested in `unit/ini_util`.
 
 **Open, for Phase 4/5**
 - Run Windows and Wine CI on this branch.
