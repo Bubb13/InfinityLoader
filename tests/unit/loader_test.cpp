@@ -86,13 +86,15 @@ static DWORD failing(const char* name, int at, DWORD (*fn)()) {
 }
 
 static void testStartGame() {
-	// Every case fails before the target is resumed; the failure path terminates it.
+	// Every case fails before the target is resumed; the failure path terminates it. patchMainThread allocates and
+	// writes the DLL name (1), allocates the code (2), writes "Init" (2), then the code (3).
 	for (const auto& [name, at] : std::initializer_list<std::pair<const char*, int>>{
 		{ "CreateJobObjectW", 1 }, { "SetInformationJobObject", 1 }, { "CreateProcessW", 1 },
 		{ "AssignProcessToJobObject", 1 }, { "GetThreadContext", 1 }, { "VirtualAllocEx", 1 },
-		{ "WriteProcessMemory", 1 }, { "VirtualAllocEx", 2 }, { "WriteProcessMemory", 2 }, { "SetThreadContext", 1 },
+		{ "WriteProcessMemory", 1 }, { "VirtualAllocEx", 2 }, { "WriteProcessMemory", 2 }, { "WriteProcessMemory", 3 },
+		{ "SetThreadContext", 1 },
 		{ "ResumeThread", 1 }, { "WaitForSingleObject", 1 } }) {
-		CHECK(std::string("start_game_fails_on_") + name + (at > 1 ? "_2" : ""),
+		CHECK(std::string("start_game_fails_on_") + name + (at > 1 ? "_" + std::to_string(at) : ""),
 			failing(name, at, startGame) == ERROR_ACCESS_DENIED);
 	}
 }
