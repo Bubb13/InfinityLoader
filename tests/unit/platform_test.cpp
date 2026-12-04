@@ -20,12 +20,14 @@ static void all() {
 	CHECK("vsnprintf_fits", vsnprintfS(buffer, sizeof(buffer), "%d", 123) == 3 && std::string(buffer) == "123");
 	CHECK("vsnprintf_truncates", vsnprintfS(buffer, sizeof(buffer), "%d", 12345) == -1 && std::string(buffer) == "123");
 
-	// An unaligned address in this test's own code, like setSegmentProtection on .text
-	volatile unsigned char* code = reinterpret_cast<unsigned char*>(&all) + 1;
+	// An unaligned address, as setSegmentProtection passes. Not this test's own code: rewriting that under
+	// OpenCppCoverage's debugger hangs the coverage step.
+	alignas(4096) static unsigned char page[4096];
+	unsigned char *const unaligned = page + 1;
 	DWORD oldProtection;
-	CHECK("protect_rwx", VirtualProtect(const_cast<unsigned char*>(code), 1, PAGE_EXECUTE_READWRITE, &oldProtection) != 0);
-	*code = *code; // faults unless the page is writable
-	CHECK("protect_rx", VirtualProtect(const_cast<unsigned char*>(code), 1, PAGE_EXECUTE_READ, &oldProtection) != 0);
+	CHECK("protect_rx", VirtualProtect(unaligned, 1, PAGE_EXECUTE_READ, &oldProtection) != 0);
+	CHECK("protect_rwx", VirtualProtect(unaligned, 1, PAGE_EXECUTE_READWRITE, &oldProtection) != 0);
+	*static_cast<volatile unsigned char*>(unaligned) = 1; // faults unless the page is writable again
 
 	TCHAR path[MAX_PATH];
 	CHECK("module_file_name", GetModuleFileName(nullptr, path, MAX_PATH) > 0
