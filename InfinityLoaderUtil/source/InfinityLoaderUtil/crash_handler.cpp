@@ -65,7 +65,8 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 {
 	const DWORD exceptionCode = pointers->ExceptionRecord->ExceptionCode;
 #else
-// shortcut: not async-signal-safe (allocates, locks), like the Windows filter; harden it if a crash ever deadlocks in malloc
+// shortcut: not async-signal-safe (allocates, locks), like the Windows filter, and no sigaltstack, so a stack overflow
+// dumps nothing; harden both if a crash ever deadlocks in malloc or a stack overflow needs diagnosing
 EXPORT void DumpCrashInfo(int signal)
 {
 	const DWORD exceptionCode = signal;

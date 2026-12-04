@@ -525,6 +525,11 @@ static DWORD startGame() {
 	const char *const oldPreload = getenv("LD_PRELOAD");
 	setenv("LD_PRELOAD", (StringA{ "./libInfinityLoaderDLL.so" } + (oldPreload && *oldPreload ? ":" : "") + (oldPreload ? oldPreload : "")).c_str(), 1);
 
+	if (access("libInfinityLoaderDLL.so", R_OK) != 0) { // ld.so only warns about a missing preload, and the game runs unpatched
+		FPrint("[!][InfinityLoader.exe] startGame() - libInfinityLoaderDLL.so isn't in the working folder; run InfinityLoader from the game folder\n");
+		return ERROR_FILE_NOT_FOUND;
+	}
+
 	const pid_t parent = getpid();
 	const pid_t child = fork();
 

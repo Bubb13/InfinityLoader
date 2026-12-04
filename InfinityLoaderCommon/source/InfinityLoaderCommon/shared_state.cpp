@@ -652,7 +652,7 @@ EXPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut) {
 				if ((type != STT_FUNC && type != STT_OBJECT) || symbol->st_shndx == SHN_UNDEF) {
 					continue;
 				}
-				const char *const rawName = strings + symbol->st_name;
+				const char *const rawName = strings + symbol->st_name; // shortcut: a stripped game has no .symtab, only dlsym() exports
 				const uintptr_t address = image.bias + symbol->st_value;
 				out.emplace(rawName, address);
 				int status;

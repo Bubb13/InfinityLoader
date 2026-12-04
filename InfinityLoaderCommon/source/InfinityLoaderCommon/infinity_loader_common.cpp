@@ -626,6 +626,8 @@ EXPORT bool INISectionExists(const String& iniPath, const TCHAR* section) {
 
 #ifndef _WIN32
 // The Win32 profile API over a parse-once cache: the db has ~850 sections, each read ~8 times at startup.
+// shortcut: duplicate section headers merge into the first, an unterminated `[` header takes the rest of the line, and a
+// write rewrites the whole file with default permissions; match Win32 there if an INI ever depends on it.
 namespace {
 	struct IniFile {
 		struct stat key {};
@@ -986,6 +988,7 @@ EXPORT DWORD AllocateNear(uintptr_t address, size_t size, uintptr_t& allocatedOu
 #define MAP_FIXED_NOREPLACE 0x100000 // Linux 4.17; the glibc 2.28 headers lack it
 #endif
 	// Probe downward: forward from the image runs into the brk heap. rel32 reaches +-2 GB.
+	// shortcut: no upward fallback, add one if the 2 GB below the image are ever full
 	const uintptr_t page = getpagesize();
 	for (uintptr_t probe = (address - size) & ~(page - 1); address - probe < 0x80000000 && probe > page; probe -= page) {
 		void *const allocated = mmap(reinterpret_cast<void*>(probe), size, PROT_READ | PROT_WRITE | PROT_EXEC,
