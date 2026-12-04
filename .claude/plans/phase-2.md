@@ -201,3 +201,44 @@ This file, plus its link in `master-plan.md` (Phase 2 heading) and the Phase 3 h
 - EEex/LuaBindings generated code (Phase 4).
 - A dlinfo-based `GetModuleFileName(handle)`.
 - A real old-protection result from `VirtualProtect`.
+
+## As built
+Commits: `6e30ec5` (port), `81baf3f` (test), `8ef43d3` (ci), then after review `e463546` (job timeouts), `6f7eb60` (NULL-safe `MessageBox`), `19ec91d` (test fix). CI run 47359663880.
+
+**Gate results**
+- Linux `pixi run test`: `check_deps_rejects_foreign` and `unit_platform` (8 checks) pass. A sabotaged `_vsnprintf_s` gives `FAIL vsnprintf_truncates`; a non-aligned `VirtualProtect` gives `FAIL protect_rx`/`protect_rwx`. Both bite.
+- Linux compile check: exactly the 10 expected TUs fail. The other 32 compile: both providers, Util `common`/`main`, the loader's `common`, DLL `common`/`ini_util`/`lua_util`/`pointers`/`file_util`, and all 9 LuaBindingsCore TUs.
+- `git diff master -- '*.vcxproj'` is empty.
+- Windows: CI `windows`, `wine` and `linux` are green. `unit/platform PASS 8 checks` appears natively and under Wine, and the rest of the table matches 1c.
+- `sceptical-validator`: PASS.
+
+**Phase 3 entry list.** These are the residual errors, from compiling each failing TU against empty stand-in Win32 headers.
+| TU | Undeclared / failing | Phase 3 row |
+|---|---|---|
+| `assembly_writer.cpp` | `#error "WriteArgImmediate64() is x64 only"` | AssemblyWriter |
+| `infinity_loader_common.cpp` | `<io.h>`; `GetStdHandle`/`SetStdHandle`/`DuplicateHandle`/`GetCurrentProcess`/`GetFileType`/`FILE_TYPE_CHAR`/`STD_*_HANDLE`/`_open_osfhandle`/`_dup2`/`_fileno`/`_close`/`_O_TEXT`/`freopen_s`/`fopen_s`+`errno_t` | Console |
+| | `GetPrivateProfileString`/`WritePrivateProfileString`/`ERROR_FILE_NOT_FOUND`/`ERROR_MORE_DATA` | INI |
+| | `VirtualAlloc`/`MEM_COMMIT`/`MEM_RESERVE`/`ERROR_INVALID_ADDRESS` | AllocateNear |
+| `shared_state.cpp` | `<dbghelp.h>`/`<psapi.h>`; `EnumProcessModules`/`GetCurrentProcess`/`ImageNtHeader`/`IMAGE_NT_HEADERS`/`IMAGE_SECTION_HEADER`/`strcpy_s` | Image / `.text` |
+| `shared_state_mapped_memory.cpp` | `CreateFileMapping`/`MapViewOfFile`/`UnmapViewOfFile`/`FILE_MAP_ALL_ACCESS` | Shared memory |
+| `template_functions.cpp`, `template_function_instantiations.cpp` | `GetPrivateProfileString`/`WritePrivateProfileString`/`ERROR_FILE_NOT_FOUND` (from `template_functions.h`) | INI |
+| `crash_handler.cpp` | `EXCEPTION_POINTERS` (`DumpCrashInfo`, also through `infinity_loader_util_api.h`), dbghelp | Crash handler |
+| `infinity_loader.cpp` | process/job/thread-context APIs, `__try/__except`, console, version resources, `_MSVC_LANG` | Launch and inject |
+| `infinity_loader_dll.cpp` | `<conio.h>`/`_getch`, `AttachConsole`/`FreeConsole`/`GetConsoleWindow`/`ShowWindow`, `OpenProcess`/`DuplicateHandle`/`Get`/`SetStdHandle`/`GetFileType` | Console |
+| | `__try/__except`/`GetExceptionInformation`/`SetUnhandledExceptionFilter`/`EXCEPTION_POINTERS` | DLL entry, crash handler |
+| | `GetPrivateProfileSectionNames` | INI |
+| | `RtlAddFunctionTable`/`RtlLookupFunctionEntry` | Function tables |
+| `protection_util.cpp` | `<Windows.h>`/`<DbgHelp.h>`/`<Psapi.h>`; `EnumProcessModules`/`IMAGE_*`/`WORD`/`BYTE`/`GetModuleFileName(handle)` | Image / `.text` |
+
+**Differences from the plan above.** The dry run used `-w` and faked `__declspec`, which hid the first three of these.
+- `add_compile_options(-Wno-changes-meaning)`: GCC makes `LuaMode LuaMode();` inside `class SharedState` an error. Silencing it touches no source line, and the IDA headers in Phase 4 likely contain the same pattern.
+- The providers' vendored `lua.h` redeclares the `LUA_*` globals with `__declspec(dllexport)`. The provider targets get `-D__declspec(x)=` as a compile *option*, because CMake silently drops function-style definitions. It isn't global: the Phase 4 IDA headers use `__declspec(align(...))`.
+- `lua_implementation_x64.h`: `lua_longjmp::b` is `jmp_buf` on Linux (MSVC's `_SETJMP_FLOAT128 b[16]` doesn't exist there). It's only reached through `errorJmp` as a pointer; Phase 3's layout check still owns it.
+- `platform_linux.h` also includes `<algorithm>` (`std::ranges::equal`) and `<format>`. `pointers.h` includes `<cstddef>`, because MSVC predefines `size_t`. `protection_util.hpp` guards its `Windows.h` too.
+- Three more function-pointer → `void*` casts: `winMainHook`, `initLuaPatch` and `delayedMainCall` (`infinity_loader_dll.cpp:2002-2015`).
+- `AssemblyWriter::WriteBytesToBuffer`: `va_arg(args, unsigned char)` became `static_cast<unsigned char>(va_arg(args, int))`. GCC compiles the old form to a trap ("if this code is reached, the program will abort"). MSVC reads the same byte both ways.
+- The plan's three source commits were folded into one (`6e30ec5`): the changes interleave in the same headers.
+- `loader_test.cpp`'s deletion note now says Phase 3, which reworks `startGame`; it said Phase 2.
+- `unit_platform` doesn't rewrite its own `.text`, as step 7 planned. Doing that under OpenCppCoverage's debugger hung the coverage step every run (two CI probes: 37 s without the write, 35 s without the test). It changes protection on an unaligned address in a static page-aligned buffer instead.
+- Every CI job has `timeout-minutes: 30`; GitHub's default is 6 h.
+- The Linux `MessageBox` takes NULL text or caption, as Win32 does (`EEex_MessageBoxInternal(nil)` passes NULL).
