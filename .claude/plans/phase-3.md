@@ -288,3 +288,77 @@ If 1 or 2 fails, stop and ask. The fallbacks are an `__attribute__((constructor)
 - SysV args 4 and 5.
 - Profile-API NULL-key/section forms.
 - Packaging and release (Phase 5).
+
+## As built
+Commits: `060a3ab` (port), `6966d72` (bindings skip), `b7deafa` (ci), then the validator follow-ups and these notes. Nothing is pushed yet, so **Windows and Wine CI haven't run**: before merging, they must compile the changed shared files with MSVC and reproduce the 1c table.
+
+**Spike (step 2)**
+1. `__libc_start_main` interposer. Order: preload constructors → interposer → target constructors → `main`. It works on a pixi PIE (`@GLIBC_2.2.5`) and on the real `baldursgate` (`@GLIBC_2.34`).
+2. `IL_TEXT`: the marker sits in `.text` (`AX`), the segment stays `R E`, `DT_TEXTREL` is set, and the relocs are applied at load. Conda's `ld` accepts `-z notext`.
+3. `LD_PRELOAD=./lib.so` works from a cwd with spaces. An absolute path with spaces is split by ld.so (confirmed).
+4. LuaBindings: `-fsyntax-only` of `EEexLua_generated.cpp` takes 105 s. It still fails with empty `d3dx9.h`/`mbstring.h`, `__thiscall=` and `GLEW_NO_GLU`, giving **2873 errors**:
+   - 817 `offsetof` over template types with commas (`offsetoftype`);
+   - by-value Win32 types: `tagBITMAPINFOHEADER`, `tagRGBQUAD`, `tagPOINT`, `tagRECT`, `tagSIZE`, `_GUID`, `HRESULT`, `LRESULT`, `BOOL`, `INT`, `HWND__`/`HDC__`/`HGLRC__`;
+   - by-value D3D9 types (`_D3DPRESENT_PARAMETERS_`, `_D3DFORMAT`, …) and D3DX functions;
+   - `_iobuf`, `_SETJMP_FLOAT128`, and `#error "x64-only"` (the `_WIN64` check in `Baldur_lua_generated.h`).
+
+   **This hits the stop rule.** `LuaBindings-v2.7.3.0` stays in `IL_UNPORTED`, `bindings`/`bindings-luajit` are `skip = ["linux"]`, and none of step 7's compile-level edits were made. This error list is Phase 4's input. Only the DLL's `lib<name>.so` load path landed.
+
+**Gate results**
+- **Linux `pixi run test`** (CTest `e2e` plus `check_deps_rejects_foreign`): **30 PASS, 1 XFAIL, 3 SKIP**.
+  - The XFAIL is `unit/ini_util`, with the same 3 xfails as Windows.
+  - The SKIPs are the written exclusions: `winmain-hook`, `bindings` and `bindings-luajit`. `unit/loader` isn't built on Linux.
+  - Every other row of the 1c Windows table passes, and `symbol` (4 checks) is new.
+- **Case-insensitive partition** (`IL_E2E_OUT=/mnt/modbox/…`): the same table. That FUSE mount *lowercases* names it creates, so `zip-support/check.py` now compares names case-insensitively.
+- **`pixi run check-deps`:** OK, 8 ELFs.
+- **Gate bites.** Each throwaway edit made its rows FAIL:
+  - absolute cache (both `cacheBase()=0` and only the write absolute) → `external`, `symbol`;
+  - Linux values under `CachedAddress` → `symbol`;
+  - no `sigaction` → `crash`;
+  - last-wins INI → `unit/ini`;
+  - one SysV byte → `unit/assembly_writer`.
+- **`LD_PRELOAD` strip.** The plan's `/proc/<pid>/environ` check can't work, because it shows the exec-time environment. Instead the target was `bash -c env`: its child saw only the pre-existing `LD_PRELOAD` and no `IL_SHARED_FD`.
+- `git diff master -- '*.vcxproj'` is empty.
+- `sceptical-validator`: PASS.
+- **Coverage** (`pixi run coverage`, not a gate): **49.9 % lines** (3513/7041), 61.7 % functions.
+
+  | Module | Lines |
+  |---|---|
+  | DLL `infinity_loader_dll.cpp` | 88 % |
+  | `ini_util.cpp` | 93 % |
+  | Common `infinity_loader_common.cpp` | 81 % |
+  | `shared_state.cpp` | 84 % |
+  | `assembly_writer.cpp` | 83 % |
+  | loader | 83 % |
+  | `crash_handler.cpp` | 0 % |
+  | LuaBindingsCore | 0 % |
+  | providers | 0 % |
+
+  The 0 % rows are expected: a crashed process writes no `.gcda`, LuaBindingsCore only runs with bindings, and the providers' gcov line data mostly lands in macro-expanded headers.
+
+**Differences from the plan above**
+- **`malloc`/`free` are in-image on the test target.** With `-z notext`, ld gives the functions the marker points at a canonical PLT entry, so il_target's `&malloc` is in its own image.
+  - `external/check.py` on Linux therefore expects image-relative `CachedOffset`s, compared at run 2's new base.
+  - The out-of-image case moved to the `symbol` scenario: `Symbol=fclose` (libc's address through the GOT) must stay uncached.
+- **Cache keys** live in `ini_util.hpp`: `CACHED_EXE_TIME_KEY` and `CACHED_ADDRESS(ES)_KEY`.
+- **`api-exports`:** its hand-written JIT stub picks SysV registers when `package.config` says `/`.
+- **`unit/ini_util` on Linux** checks "not cached" for its fake `.text`, because the unit's shared state has `ImageBase()` 0. e2e covers the in-image cache path.
+- **Build fixes:**
+  - every module links `dl` through `il_module`;
+  - the DLL also links `rt` (asmjit's `shm_open` on glibc 2.28);
+  - the project enables `ASM`;
+  - `platform_linux.h` gains `FALSE`/`TRUE`, `FILE_SHARE_READ` and `GetCurrentProcess`;
+  - `LuaBindingsCore` compiles and is staged.
+- **`run_e2e.py`:**
+  - it passes `hooks.ENV` to the `check.py` files;
+  - `IL_E2E_OUT` sets the output dir, and `OUT` is absolute;
+  - the coverage run writes to `build/cov/e2e`.
+- **The loader fails loudly** when `libInfinityLoaderDLL.so` isn't in the working folder. ld.so would only warn, and the game would run unpatched.
+- **The pixi `coverage` task** doesn't copy bindings, because there are none on Linux.
+- **Commits:** one port commit instead of the planned two. The changes interleave in `CMakeLists.txt` and `platform_linux.h`.
+
+**Open, for Phase 4/5**
+- Run Windows and Wine CI on this branch.
+- Generate Linux bindings, starting from the error list above.
+- Recorded `shortcut:`s, each with when to upgrade it: `wordexp` expansion, INI reader edge cases, no upward `AllocateNear` fallback, a stripped game giving only `dlsym` exports, a crash handler that isn't async-signal-safe and has no alternate stack, and no crash handler in the loader process.
+

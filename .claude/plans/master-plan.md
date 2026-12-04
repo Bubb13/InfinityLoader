@@ -169,7 +169,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 - Fix the non-portable token paste `"{}"##str` at `infinity_loader_dll.cpp:45`. Use `"{}" str`, which works on both platforms.
 - Hardcoded backslashes (`file_util.cpp:310-328`, `extra_pattern_dbs\\*.db`) become `std::filesystem::path` operators. `_wfopen`→`fopen`.
 
-## Phase 3: Non-1:1 Linux implementations (`#else` branches in place)
+## Phase 3: Non-1:1 Linux implementations (`#else` branches in place) ✅
 **Detailed plan: [phase-3.md](phase-3.md). Where it disagrees with this sketch, phase-3.md wins.** It enters the DLL through an LD_PRELOAD interposer of `__libc_start_main` (not a constructor), preloads `./libInfinityLoaderDLL.so` (game paths have spaces), reads sections and `.symtab` from `/proc/self/exe`, doesn't cache values outside the image, tries LuaBindings with a stop rule, and adds non-gating gcov coverage.
 | Area | File(s) | Linux replacement |
 |---|---|---|
@@ -249,6 +249,7 @@ The workflow only calls pixi tasks, so CI and local builds stay identical.
   - `scripts/check_linux_deps.sh`
   - `scripts/generate_linux_db.py`
   - `tests/il_target.c`, `tests/fixture/` (now `tests/scenarios/external/`), `tests/run_e2e.py`, CTest
+  - Phase 3 as built: `tests/il_patch_site.S`, `tests/il_log_site.S`, `tests/scenarios/symbol/` (phase-3.md "As built").
   - Phase 1c: `tests/scenarios/<name>/`, `tests/il_target_lua52.c` + its `ml64` patch site (`tests/il_patch_site.asm`), `tests/build_targets.py`, `tests/unit/`. Workflow job `wine`. As built: no `il_target_crash.c` (`il_target crash`) and no `gen_lua52_db.py` (in `run_e2e.py`).
   - `EEex-Core-Shared-Files/source/profiler_assembly.S`
   - `.github/workflows/build.yml`
