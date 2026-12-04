@@ -1,4 +1,4 @@
-# Only calls pixi tasks, so CI and local builds stay identical. Phase 5 adds the linux and release jobs.
+# Only calls pixi tasks, so CI and local builds stay identical. Phase 5 adds Linux packaging and the release job.
 name: build
 
 on:
@@ -83,6 +83,15 @@ jobs:
             build/stage/EEex/loader/
             build/test/*.exe
             build/test/*.dll
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run test
 
   # The same suite under Wine, against the windows job's binaries: what `pixi run test-wine` does locally.
   wine:
