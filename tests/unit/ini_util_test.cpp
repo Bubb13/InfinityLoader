@@ -125,7 +125,20 @@ static const char PATTERNS[] =
 	"[Unsupported]\nUnsupported=1\nPattern=FFFFFFFF\n"
 	"[Switch]\nExeSwitch=1\nExeSwitchAlias=game.exe:g\n"
 	"[!ExeSwitch-g-Switch]\nValue=77\n"
-	"[BadAlias]\nExeSwitch=1\nExeSwitchAlias=nocolon\n";
+	"[BadAlias]\nExeSwitch=1\nExeSwitchAlias=nocolon\n"
+#ifndef _WIN32 // Symbol= reads this exe's own symbol table
+	"[Ambiguous]\nSymbol=il::X::~X()\n"
+	"[Mangled]\nSymbol=_ZN2il1XD0Ev\n"
+#endif
+	;
+
+#ifndef _WIN32
+// The deleting (D0) and complete (D1) destructor both demangle to il::X::~X(); different bodies keep them apart
+extern "C" void ilDtorDeleting() __asm__("_ZN2il1XD0Ev");
+extern "C" void ilDtorComplete() __asm__("_ZN2il1XD1Ev");
+extern "C" __attribute__((noinline)) void ilDtorDeleting() { asm volatile(""); }
+extern "C" __attribute__((noinline)) void ilDtorComplete() { ilDtorDeleting(); }
+#endif
 
 static std::vector<uintptr_t> listOf(PatternValueHandle h) {
 	std::vector<uintptr_t> out;
@@ -165,6 +178,11 @@ static void testFindPattern() {
 		&& sharedState.GetPatternValue(TEXT("Unsupported"), h) == PatternValueType::INVALID);
 	CHECK("pattern_exe_switch_alias", find(TEXT("Switch"), h) == 0 && sharedState.GetSinglePatternValue(h) == 77);
 	CHECK("pattern_bad_alias", find(TEXT("BadAlias"), h) != 0);
+#ifndef _WIN32
+	ilDtorComplete(); // a call keeps --gc-sections from dropping D1, which would leave the name unambiguous
+	CHECK("symbol_ambiguous_refused", find(TEXT("Ambiguous"), h) != 0);
+	CHECK("symbol_mangled", find(TEXT("Mangled"), h) == 0 && sharedState.GetSinglePatternValue(h) == (uintptr_t)ilDtorDeleting);
+#endif
 
 	attemptUseCached = false;
 	uintptr_t cached = 0;

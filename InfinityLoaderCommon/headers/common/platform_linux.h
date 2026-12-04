@@ -51,7 +51,6 @@ typedef intptr_t (*FARPROC)();
 #define IMAGE_SIZEOF_SHORT_NAME 8
 #define ERROR_SUCCESS 0
 #define FALSE 0
-#define TRUE 1
 #define ERROR_FILE_NOT_FOUND 2 // == ENOENT, so GetLastError() reads it either way
 #define ERROR_MORE_DATA 234
 #define INVALID_HANDLE_VALUE (reinterpret_cast<HANDLE>(static_cast<intptr_t>(-1)))

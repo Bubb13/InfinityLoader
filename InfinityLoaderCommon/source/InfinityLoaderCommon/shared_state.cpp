@@ -639,6 +639,12 @@ EXPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut) {
 
 	static const std::unordered_map<std::string, uintptr_t> symbols = [] {
 		std::unordered_map<std::string, uintptr_t> out;
+		// A name with two addresses maps to 0: ambiguous (e.g. the D0 deleting and D1 complete destructor demangle alike)
+		const auto add = [&](const char* symbolName, uintptr_t address) {
+			if (const auto [itr, added] = out.emplace(symbolName, address); !added && itr->second != address) {
+				itr->second = 0;
+			}
+		};
 		const ExeImage& image = exeImage();
 		for (int i = 0; i < image.sectionCount; ++i) {
 			const Elf64_Shdr& table = image.sections[i];
@@ -654,10 +660,10 @@ EXPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut) {
 				}
 				const char *const rawName = strings + symbol->st_name; // shortcut: a stripped game has no .symtab, only dlsym() exports
 				const uintptr_t address = image.bias + symbol->st_value;
-				out.emplace(rawName, address);
+				add(rawName, address);
 				int status;
 				if (char *const demangled = abi::__cxa_demangle(rawName, nullptr, nullptr, &status)) {
-					out.emplace(demangled, address);
+					add(demangled, address);
 					free(demangled);
 				}
 			}
@@ -666,6 +672,10 @@ EXPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut) {
 	}();
 
 	if (auto itr = symbols.find(name); itr != symbols.end()) {
+		if (itr->second == 0) {
+			FPrint("[!][InfinityLoaderCommon.dll] FindExeSymbol() - \"%s\" names more than one address; use the mangled name\n", name);
+			return -1;
+		}
 		addressOut = itr->second;
 		return ERROR_SUCCESS;
 	}
