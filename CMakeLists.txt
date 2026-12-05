@@ -165,6 +165,14 @@ target_compile_definitions(EEex-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL GLEW_NO_GLU)
 set_source_files_properties(${IL}/lib_source/ImGui/imgui_impl_sdl2.cpp PROPERTIES COMPILE_OPTIONS "-include;sdl_via_symbols.h")
 target_link_libraries(EEex-v2.7.3.0 PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaBindingsCore LuaProvider52 pthread) # pthread: getStackBase on glibc 2.28
 
+# Compile-only: the generated Linux layouts against the game's (scripts/elf_layout_facts.py writes the asserts).
+add_library(layout_v2.7.3.0 OBJECT ${IL}/tests/unit/layout_v2.7.3.0.cpp)
+target_include_directories(layout_v2.7.3.0 PRIVATE ${IL_COMMON_INCLUDES}
+	${IL}/LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux ${IL_LBS}/headers/LuaBindings_external
+	${IL}/LuaBindingsCore/headers/common)
+target_compile_definitions(layout_v2.7.3.0 PRIVATE GLEW_NO_GLU)
+target_compile_options(layout_v2.7.3.0 PRIVATE -Wno-invalid-offsetof)
+
 #########
 # Tests #
 #########

@@ -32,6 +32,18 @@ def fixup(mainState):
 				if isPlainLong(parameter.type):
 					parameter.type = defineTypeRef(mainState, group, "int", TypeRefSourceType.FUNCTION_PARAMETER, debugLine="fixup_linux")
 
+	# The Linux engine packs its file-format resources: their members follow CRes's data at 0x52 (CResItem::CResItem).
+	for name in ("CResArea", "CResCHR", "CResCRE", "CResDLG", "CResEffect", "CResGame", "CResItem", "CResSpell",
+		"CResStore", "CResUI", "CResWED", "CResWorldMap"):
+		if group := mainState.tryGetGroup(name):
+			group.pack = 1
+
+	# MSVC's CGameAIBase vtable has ClearActions before UpdateTarget/AddAction/AddEffect; GCC's has it after them.
+	vtbl = mainState.tryGetGroup("CGameAIBase_vtbl")
+	clearActions = vtbl.getField("ClearActions")
+	vtbl.removeField(mainState, clearActions)
+	vtbl.addField(clearActions, insertI=vtbl.getField("AddEffect").listI + 1)
+
 	# MSVC returns these through a pointer after `this`; SysV returns the 8-byte, trivially copyable CPoint in rax, and
 	# passes the CAIObjectType pointer before `this`. The originals keep their MSVC shape (Lua and C++ callers pass the
 	# result pointer) and forward to manual_types_linux.txt's *_SysV pointers.
