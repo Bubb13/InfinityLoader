@@ -611,6 +611,7 @@ class MainState:
 		self.noCustomTypes: bool = None
 		self.manualPatternHandling: bool = False
 		self.forceByteStrings: bool = False
+		self.abiItanium: bool = False # -abi=itanium: GCC/Linux output, see .claude/plans/phase-4.md
 		self.printFuncByteString: str = None
 		self.printFuncWideString: str = None
 		self.printFuncOmitNewline: bool = False
@@ -3026,7 +3027,11 @@ class Group:
 						pointerVariableTypeName: str = f"type_{functionImp.funcPtrName}"
 						pointerVariableFullTypeName: str = f"{groupName}::{pointerVariableTypeName}" if isNormal else pointerVariableTypeName
 
-						internalPointersOut.write(f"{pointerVariableFullTypeName} {pointerVariableName};\n")
+						if mainState.abiItanium and templateTypesTup is not None:
+							# GCC: a template instantiation's static member is an explicit specialization, defined only with an initializer.
+							internalPointersOut.write(f"template<> {pointerVariableFullTypeName} {pointerVariableName}{{}};\n")
+						else:
+							internalPointersOut.write(f"{pointerVariableFullTypeName} {pointerVariableName};\n")
 
 						if functionImp.delayedPointer:
 							delayedPointersListOut.append((patternName, f"{pointerVariableName}"))
@@ -3658,7 +3663,8 @@ def defineTypeRefPart(mainState: MainState, superRef: TypeReference, sourceGroup
 			name = volatileMatch.group(1)
 
 		if longMatch := re.match("^long\\s+(.*)", name):
-			typeRef.long = True
+			# MSVC's long double is a double; GCC's is 16 bytes.
+			typeRef.long = not (mainState.abiItanium and longMatch.group(1) == "double")
 			name = longMatch.group(1)
 
 		if constCount == 1:
@@ -4566,7 +4572,8 @@ def writeBindings(mainState: MainState, outputFileName: str, groups: UniqueList[
 
 				out.write(f"static int {addressVar.getBindingName}(lua_State* L)\n")
 				out.write("{\n")
-				out.write(f"\ttolua_pushusertype(L, {f'{groupOpenData.appliedNameUsertypeFunc}::{functionNameHeader}' if isNormal else f'*{functionNameHeader}'}, \"UnmappedUserType\");\n")
+				voidCast = "(void*)" if mainState.abiItanium else "" # MSVC converts function pointers to void* implicitly
+				out.write(f"\ttolua_pushusertype(L, {voidCast}{f'{groupOpenData.appliedNameUsertypeFunc}::{functionNameHeader}' if isNormal else f'*{functionNameHeader}'}, \"UnmappedUserType\");\n")
 				out.write("\treturn 1;\n")
 				out.write("}\n\n")
 
@@ -4645,7 +4652,9 @@ def writeBindings(mainState: MainState, outputFileName: str, groups: UniqueList[
 	out.write("}\n\n")
 
 	out.write("void registerBaseclasses();\n")
-	out.write("#define offsetoftype(member, ...) offsetof(__VA_ARGS__, member)\n\n")
+	# GCC's offsetof macro splits template arguments at their commas; the builtin parses a type.
+	offsetofName = "__builtin_offsetof" if mainState.abiItanium else "offsetof"
+	out.write(f"#define offsetoftype(member, ...) {offsetofName}(__VA_ARGS__, member)\n\n")
 	out.write("int OpenBindingsInternal(lua_State* L)\n")
 	out.write("{\n")
 	out.write("\tregisterBaseclasses();\n")
@@ -5529,6 +5538,7 @@ def doGenerateHeader():
 
 	for k in islice(sys.argv, 1, None):
 		if   (v := re.search("-abstractTypesFile=(.+)",           k)) != None: abstractTypesFile               = v.group(1)
+		elif (v := re.search("-abi=itanium",                      k)) != None: mainState.abiItanium            = True
 		elif (v := re.search("-aliasFiles=(.+)",                  k)) != None: aliasFiles                      = v.group(1)
 		elif (v := re.search("-alreadyDefinedUsertypesFile=(.+)", k)) != None: alreadyDefinedUsertypesFile     = v.group(1)
 		elif (v := re.search("-bindingsOutFile=(.+)",             k)) != None: bindingsFileName                = v.group(1)

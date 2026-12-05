@@ -1,12 +1,15 @@
 
 #pragma once
 
-#ifndef _WIN64
+#if !defined(_WIN64) && !defined(__x86_64__)
 	#error "This project is a x64-only build"
 #endif
 
 #include <setjmp.h>
 
+#ifndef _WIN32
+struct _SETJMP_FLOAT128 { unsigned long long Part[2]; }; // shortcut: MSVC's jmp_buf element; lua_longjmp is only reached through pointers here
+#endif
 union Closure;
 union GCObject;
 struct LocVar;
