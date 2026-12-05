@@ -317,8 +317,8 @@ Commits: `1593109` (plan), `29e4c26` (generator + Linux outputs), `c94aff8` (bui
 1. **Windows:** the regeneration check matches as described above, and `git diff master -- '*.vcxproj'` is empty. Windows/Wine CI still has to run on this branch.
 2. **`pixi run test`:** 100 %. `bindings` and `bindings-luajit` pass, `unit/ini_util` XFAILs as before, and `winmain-hook` is skipped. `layout_v2.7.3.0` compiles.
 3. **`check-deps`:** OK, 10 ELFs.
-4. **`elf_layout_facts.py`:** BGEE and BG2EE both give 0 mismatches and the same asserts. IWD:EE isn't installed here.
-5. **`gen-linux-db`:** 515 + 3 matched on each game, and the db is identical.
+4. **`elf_layout_facts.py`:** BGEE, BG2EE and IWD:EE (Steam) all give 0 mismatches and the same asserts.
+5. **`gen-linux-db`:** 515 + 3 matched on each game, and the db is identical for all three.
 6. **Gate bites:** each throwaway edit failed as expected.
 
    | Throwaway edit | Result |
@@ -331,6 +331,6 @@ Commits: `1593109` (plan), `29e4c26` (generator + Linux outputs), `c94aff8` (bui
    | no `extern "C"` on `InitBindings` | `bindings` FAIL |
 
 7. **Game:** run headless here, 20 s, then killed.
-   - BGEE (GOG) and BG2EE: 6/6 `IL_GAME PASS` plus `DONE` (`open_luabindings`, `open_eeex`, `layouts`, `patterns`, `long_return`, `debug_window`).
-   - The Windows `infinityloader.ini`/`.db` and `eeex_scripts` have the same sha256 before and after.
-   - **Still to do by hand:** the main menu, a clean quit, and the debug window drawing and taking mouse input. Also IWD:EE through Steam.
+   - BGEE (GOG), BG2EE and IWD:EE (Steam folder, run directly; its `steam_appid.txt` keeps it from restarting through Steam): 6/6 `IL_GAME PASS` plus `DONE` (`open_luabindings`, `open_eeex`, `layouts`, `patterns`, `long_return`, `debug_window`).
+   - The Windows `infinityloader.ini`/`.db` and `eeex_scripts` have the same sha256 before and after (IWD:EE has only `eeex_scripts`, so it uses BGEE's Windows db).
+   - **Still to do by hand:** the main menu, a clean quit, and the debug window drawing and taking mouse input. Also IWD:EE started from Steam with `<dir>/InfinityLoader %command%`.
