@@ -267,3 +267,70 @@ If 1 fails (the generator isn't reproducible on Linux), stop and ask.
 - Linux `profiler.db`/`function_names.db` generation.
 - Consuming input events that ImGui doesn't capture, beyond the mouse/keyboard filter.
 - Packaging and release (Phase 5).
+
+## As built
+Commits: `1593109` (plan), `29e4c26` (generator + Linux outputs), `c94aff8` (build, EEex branches, file names, **and the debug window**, so planned commit 4 was folded into 3), `21405cd` (layout lock, Linux db, game gate).
+
+### Spike
+- The generator runs on Linux in about 10 s. The big `.cpp` is not byte-reproducible: its line *order* changes from run to run even with `PYTHONHASHSEED=0`, but its sorted line set is stable. With seed 0 it has 1297 more `VariableArray` getReference/set lines than the committed Windows copy. So the Windows check compares sorted lines for the big `.cpp`, and bytes for everything else.
+- GCC errors went from 2383 (on top of `__builtin_offsetof`) to 109 to 0. The remaining kinds were:
+  - GCC's eager name lookup in templates (`Dependent<T, CObList>::type` in `CTypedPtrList`);
+  - template static members, which need `template<>`;
+  - no implicit fn-ptr → `void*` conversion (`tolua_pushusertype` cast).
+- ImGui 1.92.8's SDL2 backend builds against the SDL 2.0.4 headers. Every SDL function it calls is in the game's `.symtab`, but none is exported dynamically, so `sdl_via_symbols.h` resolves 45 functions with `FindExeSymbol`. libsdl.org timed out, so the pinned tarball comes from the GitHub release archive.
+
+### Deviations found while building
+- **Windows generated headers did change,** on purpose: the preludes' `#ifdef _WIN32` include guards, the `Dependent` template and `manual_types.txt`'s `Dependent<T, CObList>::type`. MSVC compiles them to the same layout. Everything else from the Windows regeneration is identical: bytes, or sorted lines for the big `.cpp`.
+- **`long double` also reached LuaProvider52's `lua_TValue`** (32 bytes instead of 16). That crashed the `bindings` scenario in `luaH_get`. It is now `double` there too, with a `static_assert(sizeof(lua_TValue) == 16)`.
+- **SysV returns:** `fixup_linux.py` gives four functions a SysV `*_SysV` engine pointer, and their MSVC-shaped wrappers forward to it:
+  - `CInfinity::ScreenToViewport`, `ScreenToWorld` and `CSearchBitmap::GetNearestOpenSquare`: `CPoint` comes back in rax;
+  - `CAIScriptFile::ParseObjectType`: sret before `this`.
+
+  `CChitin::GetVersionString` is static, with sret in `rdi`, so it already matches MSVC. Of the 12 inlined functions only `CGameSprite::GetActiveStats` has a body (`shortcut:` comment in `fixup_linux.py`). The other 11 log as missing patterns.
+- **Layouts that differ, found by `elf_layout_facts.py`:**
+  - The Linux engine packs 12 file-format `CRes` subclasses (`CResArea` … `CResWorldMap`): their members start at 0x52, right after CRes's data. `fixup_linux.py` sets `pack = 1` on them; `CResItem::pAbilities` at 0x52 is asserted.
+  - GCC puts `CGameAIBase::ClearActions` after `UpdateTarget`/`AddAction`/`AddEffect`; MSVC puts it before. `fixup_linux.py` moves it.
+  - `CScreenConnection` (multiplayer, unused by EEex) is 16 bytes larger on Linux. It is a `shortcut:` exemption in the script, not an assert.
+  - Classes without an ELF vtable (e.g. `IDPProvider`) can't be slot-checked.
+- **Layout lock:** 59 `sizeof` and 12 offset asserts, identical on BGEE and BG2EE, with 0 vtable mismatches. The asserts are in `tests/unit/layout_v2.7.3.0.cpp`, built by the `layout_v2.7.3.0` target in `all`.
+- **Hardcoded_\* sections live in the INI, not the db** (`findINICategoryPattern(iniPath(), …)`). `generate_linux_db.py --ini` prints them, and `gen-linux-db` appends them to the freshly installed `InfinityLoaderLinux.ini`.
+- **Patterns have no wildcards.** The generated call-site patterns are the shortest unique byte run that ends in the call's `E8`, so they don't depend on the call target:
+  - `Hardcoded_InternalPatchLocation` = `1C4D03E867F64900E8`, ADD 8;
+  - `Hook-SDL_GL_SwapWindow()-Call` = `00488B8010020000488B7820E8`, ADD 12.
+- **The Linux db** needs EEex's `eeex_scripts/extra_pattern_dbs/*.db` too (`CRes::Demand`, `CResFont::GetFont`, `CChitin::OnResizeWindow`). `Unsupported=1` sections (`Hardcoded_luaL_openlibs`) are copied through.
+  - 515 of the main db's names match, plus 3 from the extra db: 518 `Symbol=` entries. The db is identical for BGEE and BG2EE.
+  - No `linux_db_manual.ini` was needed: nothing that loads dereferences the statics.
+- **The game's Lua has no `io` library** (`luaopen_io` isn't linked in). So the game gate prints `IL_GAME PASS/FAIL <check>` and `IL_GAME DONE` to `il.log` instead of writing `result.txt`, and doesn't use `il_check.lua`.
+- **`CGameSprite::MakeLocal`** in the pattern map is EEex's own export, not a db name, so the `patterns` check uses `CRes::Demand` instead.
+- **`g_lua` isn't read through the bindings** (there is no binding for it). The `patterns` check asserts `Hardcoded_InternalLuaState` instead, and a wrong `g_lua` would already fail every check, because the script runs in that state.
+- **Not done:** the `bindings` scenario's optional `open_eeex` check. The game gate opens EEex for real.
+- **Plan step 8** kept the `CACHED_*` macros in `ini_util.hpp`, now one name per key on both platforms, instead of deleting them.
+
+### Known-missing patterns (logged as `Binding pattern [...] missing`, 45 per module at load)
+- **Inlined:** `C2DArray::Construct`, `CAIAction::operator=`, `CAIObjectType::operator==`, `CAITrigger::Construct(CAITrigger*)`, `CAbilityId::Construct`, `CButtonData::Construct`, `CGameArea::GetNearest`, `CGameObject::InControl`, `CGameSprite::ReadySpell`, `CInfGame::SetIconIndex`, `CMessageStartVEF::Construct`, `CResHelper<CResCRE,1009>::SetResRef`, `CVariable::Construct`, `CVidBitmap::SetResRef`, `CGameEffect::Construct`.
+- **File-static:** `CompareCResByTypeThenName`, `stopEditCapture`, `capture`, `fingerDown`, `g_keywords`, `g_letters`, `gl`, `lang`, `menuLength`, `menuStack`, `menus`, `nextStackMenuIdx`, `numMenus`, `optionsHaveChanged`, `resources`, `tooltip`, `transition`, `yyRuleInfo`, `yy_*`, `applycolor`, `drawLetters`, `l_log_print`, `panic`, `wordwrap`. The tolua statics are also unmatched, but LuaBindingsCore has its own copies: `Hardcoded_tolua_bnd_*`, `class_*_event`, `module_*_event`, `mapinheritance`, `mapsuper`.
+- **Windows-only, or not linked:** `OpenIniFile`, `SDL_GetDisplayForWindow`, `d3d`, `DrawReadPixels_DX`, `bsearch`.
+- **A hook site** (EEex-repo work): `CGameSprite::SetCurrAction()-LastCall`.
+- Also `[!][EEex.dll] LoadFunctionNames() - Error opening function_names.db`, which is the Windows-only profiler db.
+
+### Gate results
+1. **Windows:** the regeneration check matches as described above, and `git diff master -- '*.vcxproj'` is empty. Windows/Wine CI still has to run on this branch.
+2. **`pixi run test`:** 100 %. `bindings` and `bindings-luajit` pass, `unit/ini_util` XFAILs as before, and `winmain-hook` is skipped. `layout_v2.7.3.0` compiles.
+3. **`check-deps`:** OK, 10 ELFs.
+4. **`elf_layout_facts.py`:** BGEE and BG2EE both give 0 mismatches and the same asserts. IWD:EE isn't installed here.
+5. **`gen-linux-db`:** 515 + 3 matched on each game, and the db is identical.
+6. **Gate bites:** each throwaway edit failed as expected.
+
+   | Throwaway edit | Result |
+   |---|---|
+   | `long double` back in `CGameSprite` | `layout_v2.7.3.0` fails 3 asserts |
+   | `long` `GetAtOffset` (header + wrapper) | game `long_return` FAIL: 4294967291 |
+   | wrong `CachedAddress` key | `external` and `symbol` FAIL |
+   | `CGameObject` D0 slot dropped | `elf_layout_facts.py` exits 1 (3 classes) |
+   | broken `Symbol=g_pBaldurChitin` | init fails, no `IL_GAME DONE` |
+   | no `extern "C"` on `InitBindings` | `bindings` FAIL |
+
+7. **Game:** run headless here, 20 s, then killed.
+   - BGEE (GOG) and BG2EE: 6/6 `IL_GAME PASS` plus `DONE` (`open_luabindings`, `open_eeex`, `layouts`, `patterns`, `long_return`, `debug_window`).
+   - The Windows `infinityloader.ini`/`.db` and `eeex_scripts` have the same sha256 before and after.
+   - **Still to do by hand:** the main menu, a clean quit, and the debug window drawing and taking mouse input. Also IWD:EE through Steam.
