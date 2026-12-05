@@ -9,17 +9,10 @@
 
 extern bool attemptUseCached;
 
-// Pattern cache keys. Linux caches image-relative offsets (PIE), under its own names: on a case-insensitive
-// partition the Windows and Linux INI/db are one file.
-#ifdef _WIN32
+// Pattern cache keys. Linux caches image-relative values (PIE) under the same names, in its own INI/db (IL_INI_NAME).
 #define CACHED_EXE_TIME_KEY TEXT("CachedExeTime")
 #define CACHED_ADDRESS_KEY TEXT("CachedAddress")
 #define CACHED_ADDRESSES_KEY TEXT("CachedAddresses")
-#else
-#define CACHED_EXE_TIME_KEY TEXT("CachedLinuxExeTime")
-#define CACHED_ADDRESS_KEY TEXT("CachedOffset")
-#define CACHED_ADDRESSES_KEY TEXT("CachedOffsets")
-#endif
 
 ///////////////
 // Functions //

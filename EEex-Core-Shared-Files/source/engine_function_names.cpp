@@ -83,7 +83,7 @@ const std::string& getFunctionName(uintptr_t address)
 void initFunctionNames()
 {
 	const String& sScriptFolder = getScriptFolder();
-	const String sFunctionNamesPath = String{ workingFolder() }.append(sScriptFolder).append(TEXT("\\profiler\\function_names.db"));
+	const String sFunctionNamesPath = String{ workingFolder() }.append(sScriptFolder).append(PATH_SEP TEXT("profiler") PATH_SEP TEXT("function_names.db"));
 
 	std::ifstream inputFile { sFunctionNamesPath };
 

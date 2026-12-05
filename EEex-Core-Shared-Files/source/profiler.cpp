@@ -1,5 +1,6 @@
 
 #include <algorithm>
+#include <atomic>
 #include <cinttypes>
 #include <fstream>
 #include <mutex>
@@ -8,7 +9,9 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 #include "Baldur_generated.h"
 #include "engine_function_names.hpp"
@@ -382,6 +385,7 @@ static void endFunctionTrace(const TimeType endTime, const ReturnPtr& realReturn
 				timerTime.microseconds += timeTaken;
 				++timerTime.callCount;
 
+#ifdef _WIN32 // a Baldur.exe address, and rcx is the Win64 `this`
 				// TODO HACK
 				if (realReturnPtr.function == 0x1403D0A50)
 				{
@@ -389,6 +393,7 @@ static void endFunctionTrace(const TimeType endTime, const ReturnPtr& realReturn
 					const char *const menuName = item->menu != nullptr ? item->menu->name : "(null)";
 					timerTime.debugLines.emplace_back(formatString("Took %.02f ms to draw item %s with type %d in menu %s\n", static_cast<double>(timeTaken) / 1000, item->name, item->type, menuName));
 				}
+#endif
 			}
 
 			if (traceStartThreadID == GetCurrentThreadId() && realReturnPtr.function == currentTraceEntry.endFunction)
@@ -407,7 +412,7 @@ static void endFunctionTrace(const TimeType endTime, const ReturnPtr& realReturn
 	}
 }
 
-extern "C" void* Profiler_GetCurReturn() // Called by Profiler_Return() in profiler_assembly.asm
+extern "C" void* Profiler_GetCurReturn() // Called by Profiler_Return() in profiler_assembly.asm (.S on Linux)
 {
 	const TimeType endTime = getTime();
 
@@ -503,7 +508,7 @@ void EEex::WriteProfilerHooks()
 	////////////////////////
 
 	const String& sScriptFolder = getScriptFolder();
-	const String sProfilerDbPath = String{ workingFolder() }.append(sScriptFolder).append(TEXT("\\profiler\\profiler.db"));
+	const String sProfilerDbPath = String{ workingFolder() }.append(sScriptFolder).append(PATH_SEP TEXT("profiler") PATH_SEP TEXT("profiler.db"));
 
 	std::ifstream inputFile { sProfilerDbPath };
 

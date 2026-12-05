@@ -6,10 +6,6 @@ if(WIN32)
 	message(FATAL_ERROR "Build Windows with Deploy/Deploy.vcxproj, not CMake")
 endif()
 
-# Targets that don't compile on Linux yet; drop names as Phases 2-4 port them.
-set(IL_UNPORTED
-	LuaBindings-v2.7.3.0 EEex-v2.7.3.0) # LuaBindings: generated from the Windows exe (phase-3.md step 7)
-
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF) # no C++20 modules here
@@ -20,7 +16,8 @@ set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(CMAKE_SKIP_RPATH ON) # patchelf sets $ORIGIN; the conda gcc specs inject an env rpath otherwise
 # MSVC keywords: `unsigned __int16` needs macros, and pointers.h is included before any shared header.
-add_compile_definitions(__cdecl= __stdcall= __fastcall= __int8=char __int16=short __int32=int "__int64=long long")
+add_compile_definitions(__cdecl= __stdcall= __fastcall= __thiscall= __int8=char __int16=short __int32=int "__int64=long long"
+	"__forceinline=inline __attribute__((always_inline))")
 # MSVC accepts `LuaMode LuaMode();` in a class; GCC calls the type/member name clash an error.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
 
@@ -94,7 +91,7 @@ function(il_module target type output subdir)
 	target_link_options(${target} PRIVATE ${IL_COVERAGE_FLAG})
 	add_custom_command(TARGET ${target} POST_BUILD
 		COMMAND ${PATCHELF} --set-rpath $ORIGIN $<TARGET_FILE:${target}> VERBATIM)
-	install(TARGETS ${target} OPTIONAL DESTINATION EEex/loader/${subdir})
+	install(TARGETS ${target} DESTINATION EEex/loader/${subdir})
 endfunction()
 
 file(GLOB IL_SRC CONFIGURE_DEPENDS ${IL}/InfinityLoaderCommon/source/InfinityLoaderCommon/*.cpp)
@@ -139,26 +136,34 @@ target_link_libraries(LuaBindingsCore PRIVATE InfinityLoaderCommon LuaProvider52
 
 set(IL_LBS ${IL}/LuaBindings-Core-Shared-Files)
 file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS ${IL}/LuaBindings-v2.7.3.0/source/*.cpp ${IL_LBS}/source/*.cpp)
+list(FILTER IL_SRC EXCLUDE REGEX "/Generated/") # the MSVC output; Generated_linux is scripts/generate_bindings/generate_linux.sh's
 il_module(LuaBindings-v2.7.3.0 SHARED LuaBindings v2.7.3.0 ${IL_SRC} ${IL_LBS}/references/source/engine_reimplementations.cpp)
 target_include_directories(LuaBindings-v2.7.3.0 PRIVATE
-	${IL}/LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated
+	${IL}/LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux
 	${IL_LBS}/headers/LuaBindings ${IL_LBS}/headers/LuaBindings_external ${IL_LBS}/references/header/include
 	${IL}/LuaBindingsCore/headers/common)
-target_compile_definitions(LuaBindings-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL)
+target_compile_definitions(LuaBindings-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL GLEW_NO_GLU)
 target_link_libraries(LuaBindings-v2.7.3.0 PRIVATE InfinityLoaderCommon LuaProvider52 LuaBindingsCore)
+
+# Headers only: the game links this SDL statically, and the ImGui backend picks its API by SDL_VERSION_ATLEAST.
+FetchContent_Declare(sdl2
+	URL https://github.com/libsdl-org/SDL/archive/refs/tags/release-2.0.4.tar.gz
+	URL_HASH SHA256=5aa7ca69b2175eb4061be17a258c639254f0b844ee6b68f577a411d9bf392705
+	SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(sdl2)
 
 set(IL_EBS ${IL}/EEex-Core-Shared-Files)
 file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS ${IL}/EEex-v2.7.3.0/source/*.cpp ${IL_EBS}/source/*.cpp ${IL}/lib_source/ImGui/*.cpp)
-list(FILTER IL_SRC EXCLUDE REGEX "imgui_impl_(dx9|win32)\\.cpp$") # Linux backends come in Phase 4
-il_module(EEex-v2.7.3.0 SHARED EEex v2.7.3.0 ${IL_SRC})
+list(FILTER IL_SRC EXCLUDE REGEX "/Generated/")
+list(FILTER IL_SRC EXCLUDE REGEX "imgui_impl_(dx9|win32)\\.cpp$")
+il_module(EEex-v2.7.3.0 SHARED EEex v2.7.3.0 ${IL_SRC} ${IL_EBS}/source/profiler_assembly.S)
 target_include_directories(EEex-v2.7.3.0 PRIVATE
-	${IL}/EEex-v2.7.3.0/headers/EEex-v2.7.3.0_generated
+	${IL}/EEex-v2.7.3.0/headers/EEex-v2.7.3.0_generated_linux
 	${IL_EBS}/headers/common ${IL_EBS}/headers/EEex ${IL_EBS}/headers/EEex_external
-	${IL}/lib_headers/imgui ${IL}/LuaBindingsCore/headers/common)
-target_compile_definitions(EEex-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL)
-target_link_libraries(EEex-v2.7.3.0 PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaBindingsCore LuaProvider52)
-
-set_target_properties(${IL_UNPORTED} PROPERTIES EXCLUDE_FROM_ALL ON)
+	${IL}/lib_headers/imgui ${IL}/LuaBindingsCore/headers/common ${sdl2_SOURCE_DIR}/include)
+target_compile_definitions(EEex-v2.7.3.0 PRIVATE SHARED_MEMORY_DLL GLEW_NO_GLU)
+set_source_files_properties(${IL}/lib_source/ImGui/imgui_impl_sdl2.cpp PROPERTIES COMPILE_OPTIONS "-include;sdl_via_symbols.h")
+target_link_libraries(EEex-v2.7.3.0 PRIVATE InfinityLoaderCommon InfinityLoaderUtil LuaBindingsCore LuaProvider52 pthread) # pthread: getStackBase on glibc 2.28
 
 #########
 # Tests #

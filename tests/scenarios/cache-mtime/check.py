@@ -7,17 +7,16 @@ cached_exe_time = None
 
 def exe_time(d):
     ini = configparser.ConfigParser(interpolation=None, strict=False)
-    ini.read(d / "InfinityLoader.ini")
-    return ini.get("Auto-Generated", "CachedLinuxExeTime" if ENV == "linux" else "CachedExeTime", fallback=None)
+    ini.read(d / INI)
+    return ini.get("Auto-Generated", "CachedExeTime", fallback=None)
 
 
 def between_runs(d):
     # A poisoned cache that run 2 must ignore, because the exe changed since it was written.
     global cached_exe_time
     cached_exe_time = exe_time(d)
-    db = d / "InfinityLoader.db"
-    key = "CachedOffset" if ENV == "linux" else "CachedAddress"
-    text, n = re.subn(rf"{key}=\d+", f"{key}=12345", db.read_text())
+    db = d / DB
+    text, n = re.subn(r"CachedAddress=\d+", "CachedAddress=12345", db.read_text())
     if n != 1 or not cached_exe_time:
         return [f"run 1 cached {n} addresses and the exe time {cached_exe_time}"]
     db.write_text(text)

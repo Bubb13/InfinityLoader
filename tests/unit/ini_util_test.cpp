@@ -103,13 +103,9 @@ static void testOperations() {
 	a = base + 19; CHECK("op_write_bytes_bad_hex_fails", !ops(TEXT("WRITE BYTES ZZ"), a));
 }
 
-#ifdef _WIN32 // CACHED_ADDRESS(ES)_KEY, as narrow literals for the fixture
+// CACHED_ADDRESS(ES)_KEY, as narrow literals for the fixture
 #define CACHED "CachedAddress"
 #define CACHED_LIST "CachedAddresses"
-#else
-#define CACHED "CachedOffset"
-#define CACHED_LIST "CachedOffsets"
-#endif
 
 static const char PATTERNS[] =
 	"[Value]\nValue=4096\n"

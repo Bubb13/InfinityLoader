@@ -1,4 +1,3 @@
 target = "il_target_lua52"
 stage_dirs = ["LuaJIT", "v2.7.3.0"] # the LuaJIT provider's Lua 5.2 wrappers, as EEex uses them
 allow_log = ['Binding pattern \[.*\] missing']
-skip = ["linux"] # LuaBindings-v2.7.3.0 is generated from the Windows exe; Phase 4 builds Linux bindings

@@ -943,7 +943,7 @@ static StringA getWorkingFolderA() {
 }
 
 static String getINIPath() {
-	return String{ getWorkingFolder() }.append(TEXT("InfinityLoader.ini"));
+	return String{ getWorkingFolder() }.append(IL_INI_NAME);
 }
 
 static DWORD initExePath(const String& workingFolder, const String& iniPath, String& exePathOut, String& exeNameOut) {
@@ -976,8 +976,8 @@ EXPORT DWORD InitPaths(String& dbPath, String& exePath, String& exeName,
 {
 	workingFolder = getWorkingFolder();
 	workingFolderA = getWorkingFolderA();
-	dbPath = String{ workingFolder }.append(TEXT("InfinityLoader.db"));
-	iniPath = String{ workingFolder }.append(TEXT("InfinityLoader.ini"));
+	dbPath = String{ workingFolder }.append(IL_DB_NAME);
+	iniPath = String{ workingFolder }.append(IL_INI_NAME);
 	return initExePath(workingFolder, iniPath, exePath, exeName);
 }
 

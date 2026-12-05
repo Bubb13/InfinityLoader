@@ -29,6 +29,8 @@ WINE = os.environ.get("WINE")
 ENV = "wine" if WINE else "windows" if os.name == "nt" else "linux"
 LOADER = "InfinityLoader" if ENV == "linux" else "InfinityLoader.exe"
 LUA_LIB = "libluajit-5.1.so.2" if ENV == "linux" else "lua51.dll"
+# The loader's INI/db names (IL_INI_NAME/IL_DB_NAME); scenarios keep the Windows names and are renamed when staged.
+INI, DB = ("InfinityLoaderLinux.ini", "InfinityLoaderLinux.db") if ENV == "linux" else ("InfinityLoader.ini", "InfinityLoader.db")
 LUA52_MAGIC = b"IL-E2E-LUA52-1\0\0"  # il_target_lua52.c's marker; the function pointers start after 3 more
 DEFAULTS = {"target": "il_target", "stage_dirs": ["LuaJIT"], "runs": 1, "until": [], "allow_log": [],
             "result": True, "stdout": False, "timeout": 120, "skip": [], "xfail": {}}
@@ -63,12 +65,15 @@ def prepare(name: str, sc: dict, stage: Path, bin_dir: Path):
     if sc["target"] == "il_target_lua52":
         db = d / "InfinityLoader.db"
         db.write_text(read(db) + lua52_db())
+    for old, new in (("InfinityLoader.ini", INI), ("InfinityLoader.db", DB)):
+        if (d / old).exists():
+            (d / old).rename(d / new)
     hooks = None
     if (SCENARIOS / name / "check.py").exists():
         spec = importlib.util.spec_from_file_location(f"check_{name}", SCENARIOS / name / "check.py")
         hooks = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hooks)
-        hooks.ENV = ENV  # between_runs(d) has no env argument; Linux caches under other key names
+        hooks.ENV, hooks.INI, hooks.DB = ENV, INI, DB  # between_runs(d) has no env argument
     return d, hooks
 
 

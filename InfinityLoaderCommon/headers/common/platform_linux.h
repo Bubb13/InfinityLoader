@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -20,9 +21,11 @@
 #include <list>
 #include <sstream>
 
+#include <alloca.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <strings.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -55,6 +58,7 @@ typedef intptr_t (*FARPROC)();
 #define ERROR_MORE_DATA 234
 #define INVALID_HANDLE_VALUE (reinterpret_cast<HANDLE>(static_cast<intptr_t>(-1)))
 #define _TRUNCATE (static_cast<size_t>(-1))
+#define MAXBYTE 0xff
 
 #define PAGE_READONLY 0x02
 #define PAGE_READWRITE 0x04
@@ -93,6 +97,31 @@ inline int memcpy_s(void* dest, size_t destSize, const void* src, size_t count) 
 }
 
 #define _tcschr strchr
+
+// MSVC's defaults: overflow aborts (the invalid-parameter handler), the output is always NUL-terminated.
+inline int strcpy_s(char* dest, size_t destSize, const char* src) {
+	const size_t length = strlen(src);
+	if (length >= destSize) abort();
+	memcpy(dest, src, length + 1);
+	return 0;
+}
+
+template<size_t N>
+inline int strncpy_s(char (&dest)[N], const char* src, size_t count) {
+	const size_t length = strnlen(src, count);
+	if (length >= N) abort();
+	memcpy(dest, src, length);
+	dest[length] = '\0';
+	return 0;
+}
+
+#define _stricmp strcasecmp
+// shortcut: bytewise ASCII case folding, not multibyte-aware; upgrade if script names ever carry non-ASCII text
+inline int _mbsicmp(const unsigned char* a, const unsigned char* b) {
+	return strcasecmp(reinterpret_cast<const char*>(a), reinterpret_cast<const char*>(b));
+}
+inline time_t _time64(time_t* out) { return time(out); }
+inline tm* _localtime64(const time_t* t) { return localtime(t); }
 
 ///////////
 // Win32 //

@@ -25,7 +25,7 @@ static String getWorkingFolder() {
 }
 
 static String getINIPath() {
-	return String{ getWorkingFolder() }.append(TEXT("InfinityLoader.ini"));
+	return String{ getWorkingFolder() }.append(IL_INI_NAME);
 }
 
 ////////////////////////

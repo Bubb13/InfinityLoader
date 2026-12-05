@@ -2,6 +2,8 @@
 #include "Baldur_generated.h"
 #include "EEex.h"
 
+#include <cmath>
+
 //-----------------------------//
 //          Functions          //
 //-----------------------------//
