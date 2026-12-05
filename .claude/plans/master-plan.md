@@ -200,6 +200,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
 **Gate:** the Linux suite matches the Windows baseline table (Phase 1c) except for the written exclusions, then `sceptical-validator`.
 
 ## Phase 4: EEex and LuaBindings on the Linux ELF
+**Detailed plan: [phase-4.md](phase-4.md). Where it disagrees with this sketch, phase-4.md wins.** Linux reads its own `InfinityLoaderLinux.ini`/`.db` (no shared db), `__thiscall` becomes a CMake definition, layouts are locked by a committed `static_assert` TU checked against the ELF's `operator new` sizes and `_ZTV` slots, the debug window draws inside the game window through a hook on its single `SDL_GL_SwapWindow` call, and the game gate proves that the stack loads (EEex's Lua SysV port is EEex-repo work).
 - **Generator input:** reuse `Core-Shared-Files/generate_bindings/in/Baldur-v2.7.3.0.h` (see Phase 0). Add `fixup_linux.py` and `packing_linux.txt`, which drops the MSVC RTTI/CRT packs.
 - **Layout check:** add `tests/layout_check.py`. For each of about 30 hot structs it picks a field, disassembles a `.symtab` accessor (e.g. `CGameSprite::GetActiveStats`) with `objdump`, and compares the offsets against `offsetof` values dumped from a small GCC-compiled TU built from the generated header. It runs locally against the games in `/mnt/modbox/...`; it is not a CI test, because the game binaries can't go into CI.
 - **`scripts/generate_bindings/generate_bindings.py`:** add an `-abi=itanium` flag that:
