@@ -5075,6 +5075,32 @@ bool EEex::Sprite_Hook_OnCheckBlockWeaponHit(
 	return checkBlockWeaponHit(pAttackingSprite, pTargetSprite, pWeapon, pWeaponAbility);
 }
 
+bool EEex::Sprite_Hook_ShouldIgnoreTargetDexterityAC(
+	CGameSprite* pAttackingSprite, CItem* pWeapon, int nWeaponAbility)
+{
+	if (pAttackingSprite == nullptr || pWeapon == nullptr)
+	{
+		return false;
+	}
+
+	const CDerivedStats *const pActiveStats = pAttackingSprite->GetActiveStats();
+
+	if (pActiveStats == nullptr
+		|| (pActiveStats->m_generalState & 0x10) == 0
+		|| pActiveStats->m_nBackstabDamageMultiplier <= 1)
+	{
+		return false;
+	}
+
+	const Item_ability_st *const pWeaponAbility = pWeapon->GetAbility(nWeaponAbility);
+	const Item_ability_st *const pEffectiveWeaponAbility = pWeaponAbility != nullptr
+		? pWeaponAbility
+		: CGameSprite::p_DEFAULT_ATTACK;
+
+	// Match Hit's existing invisibility check; ability type 2 is ranged.
+	return pEffectiveWeaponAbility != nullptr && static_cast<byte>(pEffectiveWeaponAbility->type) != 2;
+}
+
 static byte getAttackFrameTypeReimplementation(CVidBitmap* aBitmaps, byte numAttacks, byte speedFactor, byte combatFrame) {
 
 	if (numAttacks <= 5 && speedFactor <= 10) {

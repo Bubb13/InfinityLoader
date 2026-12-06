@@ -142,6 +142,7 @@ namespace EEex {
 	void Sprite_Hook_OnAfterEffectListUnmarshalled(CGameSprite* pSprite);
 	void Sprite_Hook_OnBeforeEffectListMarshalled(CGameSprite* pSprite);
 	bool Sprite_Hook_OnCheckBlockWeaponHit(CGameSprite* pAttackingSprite, CGameSprite* pTargetSprite, CItem* pWeapon, Item_ability_st* pWeaponAbility);
+	bool Sprite_Hook_ShouldIgnoreTargetDexterityAC(CGameSprite* pAttackingSprite, CItem* pWeapon, int nWeaponAbility);
 	byte Sprite_Hook_OnGetAttackFrameType(CGameSprite* pSprite, byte numAttacks);
 
 	////////////
