@@ -22,7 +22,7 @@ FIELDS = [("CGameSprite", "m_derivedStats", 0x1120), ("CGameSprite", "m_tempStat
           ("CGameArea", "m_cInfinity", 0x5c8), ("CInfinity", "nNewX", 0x60), ("CInfinity", "m_fZoom", 0x484),
           ("CGameObject", "m_objectType", 8), ("CDerivedStats", "m_cSequencerList", 0x970),
           ("CResItem", "pAbilities", 0x52)]
-# shortcut: the multiplayer screen, unused by EEex, is 16 bytes smaller on Linux; find the field if EEex ever reads it
+# shortcut: the multiplayer screen, unused by EEex, is 16 bytes larger on Linux; find the field if EEex ever reads it
 KNOWN_SIZE_DIFFERENCES = {"CScreenConnection"}
 
 

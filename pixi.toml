@@ -31,7 +31,7 @@ package = { cmd = "mkdir -p dist && tar -C build/stage -czf dist/InfinityLoader-
 # icewinddale); WIN_DB: EEex's Windows InfinityLoader.db (its eeex_scripts/extra_pattern_dbs are read too).
 # Everything they write has a Linux-only name, so the Windows INI/db and EEex_scripts stay untouched.
 gen-bindings = "bash scripts/generate_bindings/generate_linux.sh"
-install-game = { cmd = "bash -c 'set -e; s=build/stage/EEex/loader; cp $(find $s $s/Lua52 $s/v2.7.3.0 -maxdepth 1 -type f) tests/game/InfinityLoaderLinux.ini \"$GAME_DIR\"/; cp -r tests/game/IL_game_test \"$GAME_DIR\"/'", depends-on = ["stage"] }
+install-game = { cmd = "bash -c 'set -e; : \"${GAME_DIR:?set GAME_DIR}\"; s=build/stage/EEex/loader; cp $(find $s $s/Lua52 $s/v2.7.3.0 -maxdepth 1 -type f) tests/game/InfinityLoaderLinux.ini \"$GAME_DIR\"/; cp -r tests/game/IL_game_test \"$GAME_DIR\"/'", depends-on = ["stage"] }
 gen-linux-db = { cmd = "python scripts/generate_linux_db.py \"$WIN_DB\" \"$(dirname \"$WIN_DB\")\"/eeex_scripts/extra_pattern_dbs/*.db \"$GAME_DIR/$GAME_EXE\" > \"$GAME_DIR/InfinityLoaderLinux.db\" && python scripts/generate_linux_db.py --ini \"$GAME_DIR/$GAME_EXE\" >> \"$GAME_DIR/InfinityLoaderLinux.ini\"", depends-on = ["install-game"] }
 run = { cmd = "cd \"$GAME_DIR\" && ./InfinityLoader", depends-on = ["gen-linux-db"] }
 # Windows regression check under a pinned portable Wine, against the CI-built Windows binaries.

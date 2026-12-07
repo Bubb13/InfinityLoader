@@ -12,7 +12,7 @@
 	X(GetCurrentVideoDriver) X(GetDisplayDPI) X(GetGlobalMouseState) X(GetKeyboardFocus) X(GetKeyName) \
 	X(GetMouseFocus) X(GetPerformanceCounter) X(GetPerformanceFrequency) X(GetRelativeMouseMode) \
 	X(GetRendererOutputSize) X(GetScancodeName) X(GetTicks) X(GetVersion) X(GetWindowDisplayIndex) \
-	X(GetWindowFlags) X(GetWindowFromID) X(GetWindowID) X(GetWindowPosition) X(GetWindowSize) X(GetWindowWMInfo) \
+	X(GetWindowFlags) X(GetWindowFromID) X(GetWindowID) X(GetWindowPosition) X(GetWindowSize) \
 	X(GL_GetCurrentContext) X(GL_GetDrawableSize) X(GL_SwapWindow) X(HasClipboardText) X(IsGameController) \
 	X(NumJoysticks) X(SetClipboardText) X(SetCursor) X(SetEventFilter) X(SetHint) X(SetTextInputRect) \
 	X(ShowCursor) X(StartTextInput) X(StopTextInput) X(WarpMouseInWindow)
@@ -52,7 +52,6 @@ IL_SDL_FUNCTIONS(IL_SDL_DECLARE)
 #define SDL_GetWindowID (*il_sdl::GetWindowID)
 #define SDL_GetWindowPosition (*il_sdl::GetWindowPosition)
 #define SDL_GetWindowSize (*il_sdl::GetWindowSize)
-#define SDL_GetWindowWMInfo (*il_sdl::GetWindowWMInfo)
 #define SDL_GL_GetCurrentContext (*il_sdl::GL_GetCurrentContext)
 #define SDL_GL_GetDrawableSize (*il_sdl::GL_GetDrawableSize)
 #define SDL_GL_SwapWindow (*il_sdl::GL_SwapWindow)
@@ -68,3 +67,7 @@ IL_SDL_FUNCTIONS(IL_SDL_DECLARE)
 #define SDL_StartTextInput (*il_sdl::StartTextInput)
 #define SDL_StopTextInput (*il_sdl::StopTextInput)
 #define SDL_WarpMouseInWindow (*il_sdl::WarpMouseInWindow)
+
+// Our SDL headers enable no video driver, so SysWMinfo's union is 4 bytes and the game's SDL would write its X11/Wayland
+// handles past it. ImGui only reads the result on Windows and macOS.
+#define SDL_GetWindowWMInfo(window, info) SDL_FALSE
