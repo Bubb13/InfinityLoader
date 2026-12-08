@@ -187,6 +187,7 @@ add_test(NAME check_deps_rejects_foreign COMMAND bash -c
 	"d=$(mktemp -d) && cp \"$0\" \"$d\" && bash \"$1\" \"$d\"; r=$?; rm -rf \"$d\"; exit $r"
 	${CMAKE_COMMAND} ${IL}/scripts/check_linux_deps.sh)
 set_tests_properties(check_deps_rejects_foreign PROPERTIES WILL_FAIL TRUE)
+add_test(NAME release_selftest COMMAND Python3::Interpreter ${IL}/scripts/release.py selftest)
 
 # The stand-in targets and unit tests run_e2e.py runs (tests/build_targets.py on Windows), all in build/test.
 function(il_test_exe target)

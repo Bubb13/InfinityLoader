@@ -1,4 +1,4 @@
-# Only calls pixi tasks, so CI and local builds stay identical. Phase 5 adds Linux packaging and the release job.
+# Only calls pixi tasks, so CI and local builds stay identical. A push to master also releases the pixi.toml version.
 name: build
 
 on:
@@ -31,6 +31,7 @@ jobs:
       # bindings scenarios), and the crash handler, which Windows never calls while a debugger is attached.
       - name: Coverage
         continue-on-error: true
+        timeout-minutes: 10 # it sometimes hangs, and a job timeout would skip wine and release
         shell: pwsh
         run: |
           Remove-Item Env:GITHUB_STEP_SUMMARY # the gating run above already wrote the results table
@@ -94,12 +95,16 @@ jobs:
         with:
           cache: true
       - run: pixi run test # the behavioural suite, natively (CTest e2e)
-      - run: pixi run check-deps
+      - run: pixi run package # runs check-deps first
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-failures-linux
           path: build/e2e/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: InfinityLoader-linux-x64
+          path: dist/*.tar.gz
       # Not a gate, like the Windows coverage step. Processes the suite kills or that crash write no .gcda.
       - name: Coverage
         continue-on-error: true
@@ -129,6 +134,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           cache: true
+          environments: dev
       - run: pixi run test-wine
         env:
           IL_WINTEST_DIR: build/wintest
@@ -137,3 +143,41 @@ jobs:
         with:
           name: e2e-failures-wine
           path: build/e2e/
+
+  # A required check on master blocks merging a version that is already released.
+  version:
+    if: github.event_name == 'pull_request' && github.base_ref == 'master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+          environments: dev
+      - run: pixi run check-version
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [windows, linux, wine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: release # two quick merges must not publish the same version at once
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: InfinityLoader-*-x64 # not the -test artifact
+          path: dist
+          merge-multiple: true
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+          environments: dev
+      - run: pixi run publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

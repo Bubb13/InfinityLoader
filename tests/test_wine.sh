@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs tests/run_e2e.py under Wine against the Windows binaries of a CI run: $RUN_ID, or the
-# latest successful build.yml run of the current branch (needs `gh auth login`), or the already
+# latest successful build.yml run of the current branch (needs `pixi run -e dev gh auth login`), or the already
 # downloaded InfinityLoader-windows-x64-test artifact in $IL_WINTEST_DIR (the CI wine job).
 set -euo pipefail
 cd "$(dirname "$0")/.."
