@@ -1,0 +1,10 @@
+# Expected unit-test failures on untouched code: [<test>] <check> = { <env> = "note" }, env windows/wine/linux.
+# Strict: a listed check that passes fails the run (XPASS), so remove the entry once it's fixed.
+
+[ini_util]
+op_write_bytes_bad_hex_fails = { windows = "WRITE BYTES with bad hex logs the error but returns success (ini_util.cpp handlePatternOperations: `return true` without `result = false`)", wine = "same as windows", linux = "same as windows" }
+list_stays_in_section = { windows = "the LIST rescan passes the full sectionSize from each later start, so it finds matches past the section (ini_util.cpp:662)", wine = "same as windows", linux = "same as windows" }
+find_stays_in_section = { windows = "findByteList bounds the start of a match, not its end, so it reads past the section (ini_util.cpp:169)", wine = "same as windows", linux = "same as windows" }
+
+[ini]
+get_long = { wine = "Wine truncates a value longer than the 1024-char buffer without ERROR_MORE_DATA; GetINIStr only retries with ProtonCompatibility set (infinity_loader_common.cpp:632)" }

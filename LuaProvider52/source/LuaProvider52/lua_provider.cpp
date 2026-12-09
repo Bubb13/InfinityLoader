@@ -157,7 +157,7 @@ EXPORT DWORD InitLuaProvider(SharedState sharedDLL) {
 	// Custom Lua Pointers //
 	/////////////////////////
 
-	TryRetDefErrCode( exportPattern(TEXT("lua_wfopen"), _wfopen) )
+	TryRetDefErrCode( exportPattern(TEXT("lua_wfopen"), fopenT) )
 	TryRetDefErrCode( exportPattern(TEXT("luaL_loadfilexnamedptr"), luaL_loadfilexnamedptr) )
 
 	return ERROR_SUCCESS;

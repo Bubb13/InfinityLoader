@@ -10,7 +10,9 @@
 #include "opaque_object.h"
 #include "shared_state_mapped_memory_types.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 class SharedPaths {
 private:

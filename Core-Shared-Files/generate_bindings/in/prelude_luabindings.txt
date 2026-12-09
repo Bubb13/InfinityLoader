@@ -4,8 +4,12 @@
 #include <queue>
 #include <vector>
 
+#ifdef _WIN32
 #include <d3dx9.h>
 #include <mbstring.h>
+#else
+#include "win32_types_linux.h"
+#endif
 
 #include "infinity_loader_common_api.h"
 #include "lua_bindings_core_api.h"
@@ -14,6 +18,13 @@
 typedef char sbyte;
 typedef unsigned short ushort;
 typedef unsigned int uint;
+
+// Names a type through a template parameter: GCC resolves non-dependent names in template bodies at definition, where
+// the type may still be incomplete (CTypedPtrList's CObList).
+template<typename, typename U>
+struct Dependent {
+	using type = U;
+};
 
 template<typename T>
 struct hasDestruct {

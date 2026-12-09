@@ -407,43 +407,43 @@ struct CTypedPtrList : CObject
 
 	$constructor_fake Construct(int size)
 	{
-		((CObList*)this)->Construct(size);
+		((typename Dependent<T, CObList>::type*)this)->Construct(size);
 	}
 
 	CTypedPtrList::CNode* AddTail(T newElement)
 	{
 		#pragma warning(disable:4312)
-		return (CTypedPtrList::CNode*)((CObList*)this)->AddTail((void*)newElement);
+		return (CTypedPtrList::CNode*)((typename Dependent<T, CObList>::type*)this)->AddTail((void*)newElement);
 		#pragma warning(default:4312)
 	}
 
 	CTypedPtrList::CNode* Find(T searchValue, CTypedPtrList::CNode* startAfter)
 	{
 		#pragma warning(disable:4312)
-		return (CTypedPtrList::CNode*)((CObList*)this)->Find((void*)searchValue, (CObList::CNode*)startAfter);
+		return (CTypedPtrList::CNode*)((typename Dependent<T, CObList>::type*)this)->Find((void*)searchValue, (typename Dependent<T, CObList>::type::CNode*)startAfter);
 		#pragma warning(default:4312)
 	}
 
 	T RemoveHead()
 	{
 		#pragma warning(disable:4302 4311)
-		return (T)((CObList*)this)->RemoveHead();
+		return (T)((typename Dependent<T, CObList>::type*)this)->RemoveHead();
 		#pragma warning(default:4302 4311)
 	}
 
 	void RemoveAt(CTypedPtrList::CNode* position)
 	{
-		((CObList*)this)->RemoveAt((CObList::CNode*)position);
+		((typename Dependent<T, CObList>::type*)this)->RemoveAt((typename Dependent<T, CObList>::type::CNode*)position);
 	}
 
 	void Destruct()
 	{
-		((CObList*)this)->Destruct();
+		((typename Dependent<T, CObList>::type*)this)->Destruct();
 	}
 
 	void RemoveAll()
 	{
-		((CObList*)this)->RemoveAll();
+		((typename Dependent<T, CObList>::type*)this)->RemoveAll();
 	}
 };
 

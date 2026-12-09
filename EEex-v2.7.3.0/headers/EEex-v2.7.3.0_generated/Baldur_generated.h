@@ -5,8 +5,12 @@
 #include <queue>
 #include <vector>
 
+#ifdef _WIN32
 #include <d3dx9.h>
 #include <mbstring.h>
+#else
+#include "win32_types_linux.h"
+#endif
 
 #include "infinity_loader_common_api.h"
 #include "lua_bindings_core_api.h"
@@ -15,6 +19,13 @@
 typedef char sbyte;
 typedef unsigned short ushort;
 typedef unsigned int uint;
+
+// Names a type through a template parameter: GCC resolves non-dependent names in template bodies at definition, where
+// the type may still be incomplete (CTypedPtrList's CObList).
+template<typename, typename U>
+struct Dependent {
+	using type = U;
+};
 
 template<typename T>
 struct hasDestruct {
@@ -6239,43 +6250,43 @@ struct CTypedPtrList : CObject
 
 	void Construct(int size)
 	{
-		((CObList*)this)->Construct(size);
+		((typename Dependent<T, CObList>::type*)this)->Construct(size);
 	}
 
 	CTypedPtrList::CNode* AddTail(T newElement)
 	{
 		#pragma warning(disable:4312)
-		return (CTypedPtrList::CNode*)((CObList*)this)->AddTail((void*)newElement);
+		return (CTypedPtrList::CNode*)((typename Dependent<T, CObList>::type*)this)->AddTail((void*)newElement);
 		#pragma warning(default:4312)
 	}
 
 	CTypedPtrList::CNode* Find(T searchValue, CTypedPtrList::CNode* startAfter)
 	{
 		#pragma warning(disable:4312)
-		return (CTypedPtrList::CNode*)((CObList*)this)->Find((void*)searchValue, (CObList::CNode*)startAfter);
+		return (CTypedPtrList::CNode*)((typename Dependent<T, CObList>::type*)this)->Find((void*)searchValue, (typename Dependent<T, CObList>::type::CNode*)startAfter);
 		#pragma warning(default:4312)
 	}
 
 	T RemoveHead()
 	{
 		#pragma warning(disable:4302 4311)
-		return (T)((CObList*)this)->RemoveHead();
+		return (T)((typename Dependent<T, CObList>::type*)this)->RemoveHead();
 		#pragma warning(default:4302 4311)
 	}
 
 	void RemoveAt(CTypedPtrList::CNode* position)
 	{
-		((CObList*)this)->RemoveAt((CObList::CNode*)position);
+		((typename Dependent<T, CObList>::type*)this)->RemoveAt((typename Dependent<T, CObList>::type::CNode*)position);
 	}
 
 	void Destruct()
 	{
-		((CObList*)this)->Destruct();
+		((typename Dependent<T, CObList>::type*)this)->Destruct();
 	}
 
 	void RemoveAll()
 	{
-		((CObList*)this)->RemoveAll();
+		((typename Dependent<T, CObList>::type*)this)->RemoveAll();
 	}
 };
 

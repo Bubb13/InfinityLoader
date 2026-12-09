@@ -1,9 +1,18 @@
 
+#ifdef _WIN32
 #include <d3d9.h>
+#endif
 
 #include "imgui.h"
+#ifdef _WIN32
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
+#else
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_sdl2.h"
+#include "infinity_loader_common_api.h"
+#include "sdl_via_symbols.h"
+#endif
 #include "implot.h"
 
 #include "im_rolling_line_graph.hpp"
@@ -40,6 +49,7 @@ ImRollingLineGraph<TimeType> rollingLuaGCTime { "Lua GC Time", "Seconds ago", "M
 ImRollingLineGraph<TimeType> rollingFullUpdatePhase { "Full Update Phase", "Seconds ago", "Microseconds", 5000000, 1000000 };
 ImRollingLineGraph<TimeType> rollingFullUpdateLateBy { "Full Update Late By", "Seconds ago", "Microseconds", 5000000, 1000000 };
 
+#ifdef _WIN32
 //-----------//
 // DX9 State //
 //-----------//
@@ -156,6 +166,7 @@ static LRESULT WINAPI debugWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
 
 	return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
+#endif
 
 /////////////
 // Drawing //
@@ -231,6 +242,7 @@ static void drawGraphWindow()
 // Initialization //
 ////////////////////
 
+#ifdef _WIN32
 static DWORD runDebugWindow()
 {
 	//////////////////////////////////////////////////////////
@@ -459,3 +471,115 @@ bool IsDebugWindowOpen()
 {
 	return g_WindowHandle != NULL;
 }
+#else
+// Linux: no window of its own. ImGui draws into the game's GL context on the main thread, right before each buffer swap,
+// through a rewrite of the engine's one `call SDL_GL_SwapWindow`.
+
+static bool g_open = false;
+
+static int SDLCALL debugEventFilter(void*, SDL_Event* event)
+{
+	ImGui_ImplSDL2_ProcessEvent(event);
+	const ImGuiIO& io = ImGui::GetIO();
+	switch (event->type)
+	{
+		case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
+			return !io.WantCaptureMouse;
+		case SDL_KEYDOWN: case SDL_KEYUP: case SDL_TEXTEDITING: case SDL_TEXTINPUT:
+			return !io.WantCaptureKeyboard;
+	}
+	return 1;
+}
+
+static void swapHook(SDL_Window* window)
+{
+	if (ImGui::GetCurrentContext() == nullptr)
+	{
+		// The first frame: the game's GL context is current here, and only here is it known to exist
+		ImGui::CreateContext();
+		ImPlot::CreateContext();
+		ImGui::GetIO().IniFilename = nullptr;
+		ImGui::StyleColorsDark();
+		ImGui_ImplSDL2_InitForOpenGL(window, SDL_GL_GetCurrentContext());
+		ImGui_ImplOpenGL3_Init();
+		SDL_SetEventFilter(debugEventFilter, nullptr); // the game installs none
+	}
+
+	ImGui_ImplOpenGL3_NewFrame();
+	ImGui_ImplSDL2_NewFrame();
+	ImGui::NewFrame();
+	drawGraphWindow();
+	ImGui::Render();
+	ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+	SDL_GL_SwapWindow(window);
+}
+
+static bool resolveSdlFunctions()
+{
+	bool resolved = true;
+	#define IL_SDL_RESOLVE(name) \
+		if (FindExeSymbol("SDL_" #name, reinterpret_cast<uintptr_t&>(il_sdl::name)) != ERROR_SUCCESS) { \
+			FPrint("[!][EEex.dll] CreateDebugWindow() - SDL_" #name " not found in the executable\n"); \
+			resolved = false; \
+		}
+	IL_SDL_FUNCTIONS(IL_SDL_RESOLVE)
+	#undef IL_SDL_RESOLVE
+	return resolved;
+}
+
+// Points the engine's `call SDL_GL_SwapWindow` (E8 rel32) at swapHook, through a stub within rel32 reach. Needs no GL,
+// so it works before the game has created its window.
+static bool patchSwapCall()
+{
+	PatternValueHandle handle;
+	if (sharedState().GetPatternValue(TEXT("Hook-SDL_GL_SwapWindow()-Call"), handle) != PatternValueType::SINGLE)
+	{
+		FPrint("[!][EEex.dll] CreateDebugWindow() - pattern [Hook-SDL_GL_SwapWindow()-Call] missing\n");
+		return false;
+	}
+
+	unsigned char *const call = reinterpret_cast<unsigned char*>(sharedState().GetSinglePatternValue(handle));
+	int32_t rel32;
+	memcpy(&rel32, call + 1, sizeof(rel32));
+	if (call[0] != 0xE8 || reinterpret_cast<uintptr_t>(call + 5 + rel32) != reinterpret_cast<uintptr_t>(il_sdl::GL_SwapWindow))
+	{
+		FPrint("[!][EEex.dll] CreateDebugWindow() - [Hook-SDL_GL_SwapWindow()-Call] is not a call to SDL_GL_SwapWindow\n");
+		return false;
+	}
+
+	unsigned char stub[14] { 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 }; // jmp [rip+0]; then the absolute target
+	const uintptr_t target = reinterpret_cast<uintptr_t>(swapHook);
+	memcpy(stub + 6, &target, sizeof(target));
+
+	uintptr_t stubAddress;
+	if (AllocateNear(reinterpret_cast<uintptr_t>(call), sizeof(stub), stubAddress) != ERROR_SUCCESS)
+	{
+		FPrint("[!][EEex.dll] CreateDebugWindow() - AllocateNear() failed\n");
+		return false;
+	}
+	memcpy(reinterpret_cast<void*>(stubAddress), stub, sizeof(stub));
+
+	rel32 = static_cast<int32_t>(stubAddress - reinterpret_cast<uintptr_t>(call + 5));
+	DWORD oldProtection;
+	if (!VirtualProtect(call + 1, sizeof(rel32), PAGE_EXECUTE_READWRITE, &oldProtection))
+	{
+		FPrint("[!][EEex.dll] CreateDebugWindow() - VirtualProtect() failed\n");
+		return false;
+	}
+	memcpy(call + 1, &rel32, sizeof(rel32));
+	VirtualProtect(call + 1, sizeof(rel32), PAGE_EXECUTE_READ, &oldProtection);
+	return true;
+}
+
+void CreateDebugWindow()
+{
+	g_open = g_open || (resolveSdlFunctions() && patchSwapCall());
+}
+
+// shortcut: the overlay stays until the game exits; add a close button if players want it gone mid-session
+bool IsDebugWindowOpen()
+{
+	return g_open;
+}
+#endif

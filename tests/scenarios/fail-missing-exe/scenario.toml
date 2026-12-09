@@ -1,0 +1,3 @@
+# Loader-side: printed before LogFile redirection, then the loader exits on its own (stdin is empty).
+result = false
+stdout = true

@@ -1,0 +1,3 @@
+# The WinMain hook installs the log redirect: the target's log call reaches the loader's shim instead.
+allow_log = ['writeReplaceLogFunction\(\) - Done'] # logged with [!] when Debug=1
+skip = ["linux"] # the game inherits the loader's stderr there, so there is nothing to redirect

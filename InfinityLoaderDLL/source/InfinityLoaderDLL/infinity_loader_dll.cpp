@@ -14,8 +14,13 @@
 #include "pointers.h"
 #include "protection_util.hpp"
 
+#ifdef _WIN32
 #include <conio.h>
 #include <Windows.h>
+#else
+#include <csignal>
+#include <link.h>
+#endif
 
 /////////////
 // Structs //
@@ -42,17 +47,24 @@ std::unordered_map<StringA, LoadedBindings> loadedBindingsMap{};
 StringA earlyPrintPrefix;
 StringA extenderName;
 StringA luaGlobalsPrefix;
-#define prefixed(str) std::format("{}"##str, luaGlobalsPrefix).c_str()
+#define prefixed(str) std::format("{}" str, luaGlobalsPrefix).c_str()
 
 ////////////////////////////////
 // Unhandled Exception Filter //
 ////////////////////////////////
 
+#ifdef _WIN32
 static LONG WINAPI unhandledExceptionFilter(PEXCEPTION_POINTERS pointers) {
 	DumpCrashInfo(pointers);
 	TerminateProcess(GetCurrentProcess(), pointers->ExceptionRecord->ExceptionCode);
 	return EXCEPTION_CONTINUE_SEARCH; // To silence compiler; TerminateProcess() doesn't return
 }
+#else
+// SA_RESETHAND restored the default action: returning re-runs the faulting instruction into it (core dump)
+static void crashHandler(int signal) {
+	DumpCrashInfo(signal);
+}
+#endif
 
 ///////////////////////
 // General Functions //
@@ -269,7 +281,7 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 	bool alreadyCached;
 	long long cachedExeTime;
 
-	if (DWORD lastError = GetINILongLong(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeTime"), cachedExeTime, alreadyCached)) {
+	if (DWORD lastError = GetINILongLong(iniPath(), TEXT("Auto-Generated"), CACHED_EXE_TIME_KEY, cachedExeTime, alreadyCached)) {
 		return lastError;
 	}
 
@@ -285,7 +297,7 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 	}
 
 	if (!attemptUseCached) {
-		if (DWORD lastError = SetINILongLong(iniPath(), TEXT("Auto-Generated"), TEXT("CachedExeTime"), exeLastModifiedTime)) {
+		if (DWORD lastError = SetINILongLong(iniPath(), TEXT("Auto-Generated"), CACHED_EXE_TIME_KEY, exeLastModifiedTime)) {
 			return lastError;
 		}
 	}
@@ -304,7 +316,7 @@ static DWORD findPatterns(void* sectionPtr, DWORD sectionSize) {
 	// Find patterns in extra database files //
 	///////////////////////////////////////////
 
-	const String sDbGlob = String{ workingFolder() }.append(getScriptFolder()).append(TEXT("\\extra_pattern_dbs\\*.db"));
+	const String sDbGlob = String{ workingFolder() }.append(getScriptFolder()).append(PATH_SEP TEXT("extra_pattern_dbs") PATH_SEP TEXT("*.db"));
 
 	iterateMatchingFilesInFolder(sDbGlob, [&](const String& sDbPath) {
 		if (const DWORD tempReturnVal = findPatternsInDB(sDbPath, sectionPtr, sectionSize)) {
@@ -440,7 +452,11 @@ static int getProcAddressLua(lua_State* L) {
 
 static bool initializeLuaBindings(const char *const bindingsFileName, LoadedBindings& loadedBindings) {
 
+#ifdef _WIN32
 	const StringA bindingsPath = StringA{ workingFolderA() }.append(bindingsFileName).append(".dll");
+#else
+	const StringA bindingsPath = StringA{ workingFolderA() }.append("lib").append(bindingsFileName).append(".so");
+#endif
 
 	if (loadedBindings.hHandle = LoadLibraryA(bindingsPath.c_str()); !loadedBindings.hHandle) {
 		FPrint("[!][InfinityLoaderDLL.dll] initializeLuaBindings() - LoadLibraryA(\"%s\") failed (%d)\n", bindingsPath.c_str(), GetLastError());
@@ -772,7 +788,7 @@ static int read32Lua(lua_State* L) {
 	return 1;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int read64Lua(lua_State* L) {
 	lua_pushinteger(L, *reinterpret_cast<__int64*>(lua_tointeger(L, 1)));
 	return 1;
@@ -821,7 +837,7 @@ static int readU32Lua(lua_State* L) {
 	return 1;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int readU64Lua(lua_State* L) {
 	lua_pushinteger(L, *reinterpret_cast<unsigned __int64*>(lua_tointeger(L, 1)));
 	return 1;
@@ -1007,7 +1023,7 @@ static int write32Lua(lua_State* L) {
 	return 0;
 }
 
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 static int write64Lua(lua_State* L) {
 	castLuaIntArg(2, __int64, Int64, val)
 	*reinterpret_cast<__int64*>(lua_tointeger(L, 1)) = val;
@@ -1266,6 +1282,7 @@ static void initPatternTracking() {
 // Initialization //
 ////////////////////
 
+#ifdef _WIN32
 static void bindToParentOSHandles() {
 
 	// The strategy:
@@ -1301,11 +1318,15 @@ static void bindToParentOSHandles() {
 	BindCrtStreamsToOSHandles();
 	CloseHandle(parentProcessHandle);
 }
+#endif
 
 bool attachedToConsole = false;
 
 static DWORD attachToConsole(bool force = false) {
 
+#ifndef _WIN32
+	return ERROR_SUCCESS; // The game inherits the loader's stdout/stderr
+#else
 	if (targetSpawnsConsole() || (!force && attachedToConsole)) {
 		return ERROR_SUCCESS;
 	}
@@ -1330,10 +1351,14 @@ static DWORD attachToConsole(bool force = false) {
 	}
 
 	return ERROR_SUCCESS;
+#endif
 }
 
 static DWORD detatchFromConsole(bool force = false) {
 
+#ifndef _WIN32
+	return ERROR_SUCCESS;
+#else
 	if (protonCompatibility()) {
 		return ERROR_SUCCESS;
 	}
@@ -1395,8 +1420,11 @@ static DWORD detatchFromConsole(bool force = false) {
 
 	attachedToConsole = false;
 	return ERROR_SUCCESS;
+#endif
 }
 
+// SDL log redirection: Linux inherits the loader's stderr, so it needs none
+#ifdef _WIN32
 #undef fprintf
 
 static int logShim(FILE* stream, const char* format, const char* level, const char* message) {
@@ -1526,6 +1554,7 @@ static void winMainHook() {
 cleanup:;
 	detatchFromConsole();
 }
+#endif
 
 template<typename pointer_type>
 static bool fillExportedPointer(const String& name, pointer_type& pointer, uintptr_t address) {
@@ -1589,7 +1618,7 @@ static void initLuaState(lua_State *const L) {
 	lua_pushinteger(L, sizeof(void*));
 	lua_setglobal(L, prefixed("PtrSize"));
 
-#if _WIN64
+#if defined(_WIN64) || defined(__x86_64__)
 	lua_pushstring(L, "x86-64");
 #elif _WIN32
 	lua_pushstring(L, "x86");
@@ -1639,7 +1668,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ProcessThreadQueue"), processThreadQueueLua);
 	exposeToLua(L, prefixed("Read16"), read16Lua);
 	exposeToLua(L, prefixed("Read32"), read32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("Read64"), read64Lua);
 #endif
 	exposeToLua(L, prefixed("Read8"), read8Lua);
@@ -1647,7 +1676,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ReadPtr"), readPointerLua);
 	exposeToLua(L, prefixed("ReadU16"), readU16Lua);
 	exposeToLua(L, prefixed("ReadU32"), readU32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("ReadU64"), readU64Lua);
 #endif
 	exposeToLua(L, prefixed("ReadU8"), readU8Lua);
@@ -1667,7 +1696,7 @@ static void initLuaState(lua_State *const L) {
 	exposeToLua(L, prefixed("ToDecStr"), toDecimalStringLua);
 	exposeToLua(L, prefixed("Write16"), write16Lua);
 	exposeToLua(L, prefixed("Write32"), write32Lua);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__)
 	exposeToLua(L, prefixed("Write64"), write64Lua);
 #endif
 	exposeToLua(L, prefixed("Write8"), write8Lua);
@@ -1892,8 +1921,8 @@ static DWORD initLua(bool bFromPatch = false) {
 		// memory allocated during initialization results in the wrong heap
 		// being modified.
 
-		fillExportedPointerCleanup(TEXT("Hardcoded_free"), p_free, free);
-		fillExportedPointerCleanup(TEXT("Hardcoded_malloc"), p_malloc, malloc);
+		fillExportedPointerCleanup(TEXT("Hardcoded_free"), p_free, reinterpret_cast<void*>(free));
+		fillExportedPointerCleanup(TEXT("Hardcoded_malloc"), p_malloc, reinterpret_cast<void*>(malloc));
 
 		if (luaMode() == LuaMode::REPLACE_INTERNAL_WITH_EXTERNAL) {
 			callScriptFile(L, prefixed("EarlyMain"));
@@ -1990,6 +2019,7 @@ static DWORD setUpLuaInitialization(void* sectionPtr, DWORD sectionSize) {
 
 	AssemblyWriter writer = AssemblyWriter::Create();
 
+#ifdef _WIN32
 	// Write hook early in WinMain to check for Console redirection
 	if (INISectionExists(iniPath(), TEXT("Hardcoded_WinMainPatchLocation"))) {
 		PatternValueHandle winMainPatchAddressHandle;
@@ -1999,20 +2029,21 @@ static DWORD setUpLuaInitialization(void* sectionPtr, DWORD sectionSize) {
 			return -1;
 		}
 		uintptr_t winMainPatchAddress = sharedState().GetSinglePatternValue(winMainPatchAddressHandle);
-		writeCallHookProcAfterCall(writer, curAllocatedPtr, winMainPatchAddress, winMainHook);
+		writeCallHookProcAfterCall(writer, curAllocatedPtr, winMainPatchAddress, reinterpret_cast<void*>(winMainHook));
 	}
+#endif
 
 	// Initialize code that tracks patterns and exports them to Lua
 	initPatternTracking();
 
 	// Write Lua initialization hook
 	if (LuaMode luaMode = luaMode(); luaMode == LuaMode::INTERNAL) {
-		TryRetErr( writeInternalPatch(writer, curAllocatedPtr, initLuaPatch) )
+		TryRetErr( writeInternalPatch(writer, curAllocatedPtr, reinterpret_cast<void*>(initLuaPatch)) )
 		return ERROR_SUCCESS;
 	}
 	else if (luaMode == LuaMode::REPLACE_INTERNAL_WITH_EXTERNAL) {
 		TryRetErr( initLua() );
-		return writeInternalPatch(writer, curAllocatedPtr, delayedMainCall);
+		return writeInternalPatch(writer, curAllocatedPtr, reinterpret_cast<void*>(delayedMainCall));
 	}
 	else {
 		return initLua();
@@ -2046,6 +2077,7 @@ static DWORD patchExe() {
 	#pragma pop_macro("printInitFailed")
 }
 
+#ifdef _WIN32
 static void disableSetUnhandledExceptionFilter()
 {
 	const HMODULE kernelbase = findLoadedModule(TEXT("kernelbase.dll"));
@@ -2112,6 +2144,7 @@ static bool checkDisableSetUnhandledExceptionFilter()
 
 	return false;
 }
+#endif
 
 // Return:
 //   0 -> No Error
@@ -2127,6 +2160,10 @@ static byte init(HANDLE mappedMemoryHandle) {
 
 	if (pause()) {
 		MessageBox(NULL, TEXT("[?] init() - Pause"), TEXT("InfinityLoaderDLL.dll"), MB_ICONINFORMATION);
+#ifndef _WIN32
+		FPrint("[?][InfinityLoaderDLL.dll] init() - Stopped for a debugger, continue with: kill -CONT %d\n", getpid());
+		raise(SIGSTOP);
+#endif
 	}
 
 	// This function runs before the console has been attached, temporarily attach it for error output
@@ -2150,9 +2187,11 @@ static byte init(HANDLE mappedMemoryHandle) {
 
 		Print("[?][InfinityLoaderDLL.dll] init() - Debug output 1 (Windows: Yes, Proton: Yes)...\n");
 
+#ifdef _WIN32
 		FPrint("[?][InfinityLoaderDLL.dll] init() - DLL hStdInput: %d\n", GetStdHandle(STD_INPUT_HANDLE));
 		FPrint("[?][InfinityLoaderDLL.dll] init() - DLL hStdOutput: %d\n", GetStdHandle(STD_OUTPUT_HANDLE));
 		FPrint("[?][InfinityLoaderDLL.dll] init() - DLL hStdError: %d\n", GetStdHandle(STD_ERROR_HANDLE));
+#endif
 	}
 
 	if (sharedState().InitState()) {
@@ -2162,6 +2201,7 @@ static byte init(HANDLE mappedMemoryHandle) {
 	return 0;
 }
 
+#ifdef _WIN32
 static int exceptionFilter(PEXCEPTION_POINTERS pointers) {
 	if (IsDebuggerPresent()) return EXCEPTION_CONTINUE_SEARCH; // Don't dump info or terminate when a debugger is attached
 	DumpCrashInfo(pointers);
@@ -2202,3 +2242,44 @@ void __stdcall Init(HANDLE mappedMemoryHandle) {
 	}
 	__except (exceptionFilter(GetExceptionInformation())) {}
 }
+#else
+static void Init(HANDLE mappedMemoryHandle) {
+
+	struct sigaction action {};
+	action.sa_handler = crashHandler;
+	action.sa_flags = SA_RESETHAND;
+	for (const int signal : { SIGSEGV, SIGBUS, SIGILL, SIGFPE }) {
+		sigaction(signal, &action, nullptr);
+	}
+	// shortcut: [General].AggressiveCrashHandler is ignored, the game installs no crash handler of its own to fight
+
+	if (const byte result = init(mappedMemoryHandle); result == 1) {
+		return;
+	}
+	else if (result == 2 || patchExe()) {
+		Print("Press any key to continue . . .\n");
+		getchar();
+	}
+}
+
+// The DLL's entry point: the loader LD_PRELOADs us into the game, and glibc calls this after every library's
+// constructors (ours included) and before the game's own and its main(), like the Windows main-thread patch.
+extern "C" EXPORT int __libc_start_main(int (*mainFunc)(int, char**, char**), int argc, char** argv,
+	void (*initFunc)(), void (*finiFunc)(), void (*rtldFiniFunc)(), void* stackEnd)
+{
+	if (const char *const sharedFd = getenv("IL_SHARED_FD")) {
+		const HANDLE mappedMemoryHandle = reinterpret_cast<HANDLE>(static_cast<intptr_t>(atoi(sharedFd)));
+		// The game's own children mustn't load us: drop our LD_PRELOAD entry (the first) and the fd
+		if (const char *const preload = getenv("LD_PRELOAD"); const char *const rest = preload ? strchr(preload, ':') : nullptr) {
+			setenv("LD_PRELOAD", rest + 1, 1);
+		}
+		else {
+			unsetenv("LD_PRELOAD");
+		}
+		unsetenv("IL_SHARED_FD");
+		Init(mappedMemoryHandle);
+	}
+	const auto next = reinterpret_cast<decltype(&__libc_start_main)>(dlsym(RTLD_NEXT, "__libc_start_main"));
+	return next(mainFunc, argc, argv, initFunc, finiFunc, rtldFiniFunc, stackEnd);
+}
+#endif

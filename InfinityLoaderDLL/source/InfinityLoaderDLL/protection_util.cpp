@@ -4,9 +4,13 @@
 
 #include "infinity_loader_common_api.h"
 
+#ifdef _WIN32
 #include <Windows.h>
 #include <DbgHelp.h>
 #include <Psapi.h>
+
+
+// The kernelbase patch's helpers (infinity_loader_dll.cpp disableSetUnhandledExceptionFilter), Windows only
 
 //////////////////////
 // Static Functions //
@@ -176,6 +180,7 @@ bool findSectionInfo(HMODULE module, const char* sectionName, void*& sectionPoin
 
 	return false;
 }
+#endif
 
 void setSegmentProtection(const char *const segmentName, const DWORD protectionFlags)
 {

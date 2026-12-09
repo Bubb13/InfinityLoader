@@ -3,8 +3,12 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef _WIN32
 #include <Windows.h>
 #include <dbghelp.h>
+#else
+#include <execinfo.h>
+#endif
 
 #include "infinity_loader_common_api.h"
 
@@ -14,14 +18,14 @@
 
 static String getWorkingFolder() {
 #ifndef UNICODE
-	return std::filesystem::current_path().string().append(TEXT("\\"));
+	return std::filesystem::current_path().string().append(PATH_SEP);
 #else
-	return std::filesystem::current_path().wstring().append(TEXT("\\"));
+	return std::filesystem::current_path().wstring().append(PATH_SEP);
 #endif
 }
 
 static String getINIPath() {
-	return String{ getWorkingFolder() }.append(TEXT("InfinityLoader.ini"));
+	return String{ getWorkingFolder() }.append(IL_INI_NAME);
 }
 
 ////////////////////////
@@ -56,10 +60,24 @@ Dump file (small) saved to:
 
 The game will exit after you press OK.)");
 
+#ifdef _WIN32
 EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 {
 	const DWORD exceptionCode = pointers->ExceptionRecord->ExceptionCode;
+#else
+// shortcut: not async-signal-safe (allocates, locks), like the Windows filter, and no sigaltstack, so a stack overflow
+// dumps nothing; harden both if a crash ever deadlocks in malloc or a stack overflow needs diagnosing
+EXPORT void DumpCrashInfo(int signal)
+{
+	const DWORD exceptionCode = signal;
+#endif
 	FPrint("[!] Crash detected with error code 0x%X\n", exceptionCode);
+#ifndef _WIN32
+	// No minidumps on Linux: the backtrace goes to the log (stderr), which is copied below
+	void* frames[64];
+	fflush(stdout);
+	backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
+#endif
 
 	///////////////////////
 	// Find output paths //
@@ -91,7 +109,7 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 
 		dmpNameStream.str(TEXT(""));
 		dmpNameStream.clear();
-		dmpNameStream << dmpFolderPath << "\\InfinityLoader_Crash_" << attemptI << "_big" << ".dmp";
+		dmpNameStream << dmpFolderPath << PATH_SEP_A "InfinityLoader_Crash_" << attemptI << "_big" << ".dmp";
 
 		builtDmpNameBig = dmpNameStream.str();
 
@@ -105,7 +123,7 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 
 		dmpNameStream.str(TEXT(""));
 		dmpNameStream.clear();
-		dmpNameStream << dmpFolderPath << "\\InfinityLoader_Crash_" << attemptI << "_small" << ".dmp";
+		dmpNameStream << dmpFolderPath << PATH_SEP_A "InfinityLoader_Crash_" << attemptI << "_small" << ".dmp";
 
 		builtDmpName = dmpNameStream.str();
 
@@ -119,7 +137,7 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 
 		dmpNameStream.str(TEXT(""));
 		dmpNameStream.clear();
-		dmpNameStream << dmpFolderPath << "\\InfinityLoader_Crash_" << attemptI << ".log";
+		dmpNameStream << dmpFolderPath << PATH_SEP_A "InfinityLoader_Crash_" << attemptI << ".log";
 
 		builtLogName = dmpNameStream.str();
 
@@ -130,6 +148,7 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 		break;
 	}
 
+#ifdef _WIN32
 	////////////////////////////////////
 	// MINIDUMP_EXCEPTION_INFORMATION //
 	////////////////////////////////////
@@ -207,6 +226,7 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 	);
 
 	CloseHandle(hFile);
+#endif
 
 	///////////////////////////
 	// Write Lua stack trace //
@@ -254,6 +274,15 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 	// Display message box //
 	/////////////////////////
 
+#ifndef _WIN32
+	if (hasLogFile || bWroteLuaOnlyLog) {
+		MessageBoxFormat(TEXT("InfinityLoaderUtil.dll"), MB_ICONERROR | MB_SYSTEMMODAL,
+			TEXT("Crash detected with signal %d.\n\nLog file saved to:\n\n%s"), exceptionCode, builtLogName.c_str());
+	}
+	else {
+		MessageBoxFormat(TEXT("InfinityLoaderUtil.dll"), MB_ICONERROR | MB_SYSTEMMODAL, TEXT("Crash detected with signal %d."), exceptionCode);
+	}
+#else
 	if (hasLogFile || bWroteLuaOnlyLog)
 	{
 		MessageBoxFormat(TEXT("InfinityLoaderUtil.dll"), MB_ICONERROR | MB_SYSTEMMODAL, sCrashWithLogFormat,
@@ -264,4 +293,5 @@ EXPORT void DumpCrashInfo(EXCEPTION_POINTERS* pointers)
 		MessageBoxFormat(TEXT("InfinityLoaderUtil.dll"), MB_ICONERROR | MB_SYSTEMMODAL, sCrashWithoutLogFormat,
 			exceptionCode, builtDmpNameBig.c_str(), builtDmpName.c_str());
 	}
+#endif
 }

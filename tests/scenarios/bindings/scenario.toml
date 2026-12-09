@@ -1,0 +1,4 @@
+target = "il_target_lua52"
+stage_dirs = ["Lua52", "v2.7.3.0"]
+# The stand-in has none of the engine functions the bindings look up. A load smoke test only.
+allow_log = ['Binding pattern \[.*\] missing']

@@ -13,7 +13,7 @@
 
 bool alreadyInitialized = false;
 StringA luaGlobalsPrefix;
-#define prefixed(str) std::format("{}"##str, luaGlobalsPrefix).c_str()
+#define prefixed(str) std::format("{}" str, luaGlobalsPrefix).c_str()
 
 ///////////////////////
 // General Functions //
@@ -336,10 +336,10 @@ static void onAfterPatternModified(const PatternValueHandle handle, const uintpt
 EXPORT void InitLuaBindingsCommon(SharedState argSharedDLL) {
 
 #define setPointer(funcName) \
-	if (!setPointerInternal(L"Hardcoded_"#funcName, p_##funcName)) return;
+	if (!setPointerInternal(TEXT("Hardcoded_"#funcName), p_##funcName)) return;
 
 #define exportPattern(patternName, func) \
-	if (!exportPatternInternal(patternName, func)) return;
+	if (!exportPatternInternal(patternName, reinterpret_cast<void*>(func))) return;
 
 	if (!alreadyInitialized) {
 		sharedState() = argSharedDLL;

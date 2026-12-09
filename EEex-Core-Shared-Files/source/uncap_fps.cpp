@@ -9,6 +9,20 @@
 #include "menu_util.hpp"
 #include "time_util.hpp"
 
+#ifndef _WIN32
+// The game links SDL statically and binds no pattern for these: reach them through the executable's symbol table.
+template<typename T>
+static T exeFunction(const char* name)
+{
+	uintptr_t address = 0;
+	if (FindExeSymbol(name, address) != ERROR_SUCCESS)
+	{
+		FPrint("[!][EEex.dll] %s not found in the executable\n", name);
+	}
+	return reinterpret_cast<T>(address);
+}
+#endif
+
 //-----------------------------//
 //          Constants          //
 //-----------------------------//
@@ -883,8 +897,17 @@ static int getWindowRefreshRate()
 {
 	CBaldurChitin *const pChitin = *p_g_pBaldurChitin;
 	SDL_Window *const pWindow = pChitin->cVideo.pCurrentMode->m_pWindow;
+#ifdef _WIN32
 	SDL_VideoDisplay *const pVideoDisplay = p_SDL_GetDisplayForWindow(pWindow);
 	return pVideoDisplay->current_mode.refresh_rate;
+#else
+	// SDL_GetDisplayForWindow is file-static in the Linux build
+	struct DisplayMode { unsigned int format; int w; int h; int refresh_rate; void* driverdata; }; // SDL_DisplayMode
+	static const auto getWindowDisplayMode = exeFunction<int(*)(SDL_Window*, DisplayMode*)>("SDL_GetWindowDisplayMode");
+	DisplayMode mode;
+	return getWindowDisplayMode != nullptr && getWindowDisplayMode(pWindow, &mode) == 0 && mode.refresh_rate > 0
+		? mode.refresh_rate : 60; // the vsync pacing divides by it
+#endif
 }
 
 static bool isFullscreen()
@@ -929,6 +952,7 @@ void EEex::SetUncapFPSEnabled(bool bEnabled)
 
 void EEex::SetVSyncEnabled(bool bEnable, bool bResetDevice)
 {
+#ifdef _WIN32 // the Linux engine renders with OpenGL only
 	if (*p_g_drawBackend == RendererType::RENDERER_DX9)
 	{
 		p_d3d->d3dpp.PresentationInterval = bEnable ? D3DPRESENT_INTERVAL_DEFAULT : D3DPRESENT_INTERVAL_IMMEDIATE;
@@ -942,6 +966,7 @@ void EEex::SetVSyncEnabled(bool bEnable, bool bResetDevice)
 		}
 	}
 	else
+#endif
 	{
 		p_SDL_GL_SetSwapInterval(bEnable);
 	}
@@ -2779,7 +2804,12 @@ void __cdecl EEex::Override_uiDrawMenuStack()
 	// |
 	const TimeType nCurTime = getTime();
 	// |
+#ifdef _WIN32
 	if (p_tooltip->count == nTooltipDelay || (GetAsyncKeyState(VK_TAB) & 0x8000) != 0)
+#else
+	static const auto getKeyboardState = exeFunction<const unsigned char*(*)(int*)>("SDL_GetKeyboardState");
+	if (p_tooltip->count == nTooltipDelay || (getKeyboardState != nullptr && getKeyboardState(nullptr)[43 /* SDL_SCANCODE_TAB */] != 0))
+#endif
 	{
 		// Pressing tab (to force the tooltip) sets `p_tooltip->count = nTooltipDelay`, which has been detected.
 		// This patch also directly checks the TAB key state, which is a bit hacky, but the vanilla implementation

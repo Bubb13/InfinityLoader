@@ -1,0 +1,21 @@
+; Plain ExeSwitch: the section name carries the ExeNames entry that matched.
+[IL_Switch]
+ExeSwitch=1
+
+[!ExeSwitch-il_target.exe-IL_Switch]
+Pattern=494C2D4532452D4D41524B45522D3100
+
+[!ExeSwitch-il_target-IL_Switch]
+Pattern=494C2D4532452D4D41524B45522D3100
+
+[!ExeSwitch-decoy.exe-IL_Switch]
+Pattern=DEADBEEFDEADBEEFDEADBEEF
+
+; Per-section alias. No global alias here: it would rename the exe for every section.
+[IL_SwitchAlias]
+ExeSwitch=1
+ExeSwitchAlias=il_target.exe:tgt,il_target:tgt
+
+[!ExeSwitch-tgt-IL_SwitchAlias]
+Pattern=494C2D4532452D4D41524B45522D3100
+Operations=ADD 16, READ QWORD
