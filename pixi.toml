@@ -17,7 +17,7 @@ sysroot_linux-64 = "2.28.*"
 gcovr = "*"
 
 [target.linux-64.tasks]
-configure = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/stage"
+configure = { cmd = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/stage", depends-on = ["gen-bindings"] }
 build = { cmd = "cmake --build build", depends-on = ["configure"] }
 stage = { cmd = "rm -rf build/stage && cmake --install build", depends-on = ["build"] }
 test = { cmd = "ctest --test-dir build --output-on-failure", depends-on = ["stage"] }
@@ -30,6 +30,8 @@ package = { cmd = "mkdir -p dist && tar -C build/stage -czf dist/InfinityLoader-
 # The Linux game gate (phase-4.md). GAME_DIR: the game folder; GAME_EXE: its ELF (baldursgate, baldursgateii or
 # icewinddale); WIN_DB: EEex's Windows InfinityLoader.db (its eeex_scripts/extra_pattern_dbs are read too).
 # Everything they write has a Linux-only name, so the Windows INI/db and EEex_scripts stay untouched.
+# The Linux bindings are not committed: CMake globs them at configure time, so configure depends on this. Unchanged files keep
+# their mtime, so a rerun recompiles nothing. (No pixi inputs/outputs: globbing them used GBs of RAM.)
 gen-bindings = "bash scripts/generate_bindings/generate_linux.sh"
 install-game = { cmd = "bash -c 'set -e; : \"${GAME_DIR:?set GAME_DIR}\"; s=build/stage/EEex/loader; cp $(find $s $s/Lua52 $s/v2.7.3.0 -maxdepth 1 -type f) tests/game/InfinityLoaderLinux.ini \"$GAME_DIR\"/; cp -r tests/game/IL_game_test \"$GAME_DIR\"/'", depends-on = ["stage"] }
 gen-linux-db = { cmd = "python scripts/generate_linux_db.py \"$WIN_DB\" \"$(dirname \"$WIN_DB\")\"/eeex_scripts/extra_pattern_dbs/*.db \"$GAME_DIR/$GAME_EXE\" > \"$GAME_DIR/InfinityLoaderLinux.db\" && python scripts/generate_linux_db.py --ini \"$GAME_DIR/$GAME_EXE\" >> \"$GAME_DIR/InfinityLoaderLinux.ini\"", depends-on = ["install-game"] }

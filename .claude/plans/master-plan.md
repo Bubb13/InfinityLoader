@@ -208,7 +208,7 @@ The repo has no tests today. Add one end-to-end smoke test that runs on both pla
   - stops emitting `__thiscall`;
   - stops rewriting hidden struct-return pointers as explicit arguments (`engine_lua_wrappers.txt` gets a Linux variant where needed).
   Add `RUN_GENERATE_HEADER.sh` next to each `.bat`.
-- **Generated output:** goes into sibling `*_generated_linux` dirs inside the existing projects (for example `LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux/`). CMake picks the Linux dirs; the vcxproj is untouched.
+- **Generated output:** goes into sibling `*_generated_linux` dirs inside the existing projects (for example `LuaBindings-v2.7.3.0/headers/LuaBindings-v2.7.3.0_generated_linux/`). They are gitignored: `pixi run configure` generates them. CMake picks the Linux dirs; the vcxproj is untouched.
 - **ExeNames:** the shipped Linux `InfinityLoader.ini` (EEex repo) gets `ExeNames=baldursgate,baldursgateii,icewinddale`; this repo ships no INI (moved from Phase 3).
 - **Prelude:** guard `<d3dx9.h>` and `<mbstring.h>` (`prelude_eeex.txt`) with `#ifdef _WIN32`. Re-check the `CGameSprite::MakeLocal` reimplementation for `long`.
 - **EEex-Core-Shared-Files Linux branches:**

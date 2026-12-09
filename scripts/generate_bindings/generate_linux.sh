@@ -39,7 +39,8 @@ for proj in LuaBindings EEex; do
 	gen "${abi[@]}" -ignoreHeaderFile=$lua/ignore_header_types.txt -inFiles=$lua/manual_types.txt,$core/Baldur-v2.7.3.0.h \
 		-noCustomTypes -outFile=$tmp/Baldur_lua_generated.h -packingFile=$core/packing.txt -preludeFile=$lua/prelude.txt \
 		-wantedFiles=$lua/wanted_types.txt
-	mv "$tmp"/Baldur_generated.h "$tmp"/Baldur_lua_generated.h "$hdr"/
-	mv "$tmp"/*.cpp "$src"/
+	# Keep the mtime of an unchanged file, so a rerun doesn't recompile the 14 MB EEexLua_generated.cpp.
+	for f in "$tmp"/*.h; do cmp -s "$f" "$hdr/${f##*/}" || mv "$f" "$hdr"/; done
+	for f in "$tmp"/*.cpp; do cmp -s "$f" "$src/${f##*/}" || mv "$f" "$src"/; done
 	rm -rf "$tmp"
 done
