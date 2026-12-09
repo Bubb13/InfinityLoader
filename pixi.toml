@@ -5,16 +5,16 @@ channels = ["conda-forge"]
 platforms = ["linux-64", "win-64"]
 
 [dependencies]
-python = "3.12.*"
+python = "==3.12.16"
 
 [target.linux-64.dependencies]
-cmake = ">=3.28"
-ninja = "*"
-make = "*"
-patchelf = "*"
-gxx_linux-64 = "14.*"
-sysroot_linux-64 = "2.28.*"
-gcovr = "*"
+cmake = "==4.5.1"
+ninja = "==1.13.2"
+make = "==4.4.1"
+patchelf = "==0.19.3"
+gxx_linux-64 = "==14.4.0"
+sysroot_linux-64 = "==2.28"
+gcovr = "==8.9"
 
 [target.linux-64.tasks]
 configure = { cmd = "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/stage", depends-on = ["gen-bindings"] }
@@ -52,8 +52,8 @@ test = { cmd = "python tests/run_e2e.py build/stage/EEex/loader build/test", dep
 
 # gh-only tasks, kept out of the build env so the CI wine and release jobs don't install the toolchain.
 [feature.dev.dependencies]
-python = "3.12.*"
-gh = "*"
+python = "==3.12.16"
+gh = "==2.106.1"
 
 [feature.dev.target.linux-64.tasks]
 # Windows regression check under a pinned portable Wine, against the CI-built Windows binaries.
