@@ -1,4 +1,4 @@
-# fixup.py plus the Itanium (GCC/Linux) differences of the v2.7.3.0 engine; see .claude/plans/phase-4.md.
+# fixup.py plus the Itanium (GCC/Linux) differences of the v2.7.3.0 engine.
 import os
 from generate_bindings import FieldType, TypeRefSourceType, defineTypeRef, runModule
 
@@ -57,7 +57,7 @@ def fixup(mainState):
 		impl.body.insert(2, f"\t\treturn {impl.parameters[0].name};")
 
 	# Inlined in the Linux build, so no symbol: the engine's definition.
-	# shortcut: the other 11 inlined functions (phase-4.md "As built") stay missing; port them when EEex's Lua needs them
+	# shortcut: the other 11 inlined functions stay missing; port them when EEex's Lua needs them
 	setBody(mainState, "CGameSprite", "GetActiveStats", "return m_bAllowEffectListCall ? &m_derivedStats : &m_tempStats;")
 
 def setBody(mainState, groupName, name, line):

@@ -9,7 +9,7 @@ IL_E2E_OUT to put those dirs elsewhere.
 
 Each scenario dir gets the top-level files of stage_loader_dir, its scenario.toml `stage_dirs`, bin_dir, the
 shared il_check.lua and the scenario's own files. The loader always exits 0 and waits for a key on error, so
-only the files it leaves behind are judged. See .claude/plans/phase-1c.md for the scenario format.
+only the files it leaves behind are judged.
 """
 import argparse
 import importlib.util

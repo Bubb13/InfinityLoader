@@ -10,4 +10,3 @@
 - Keep diffs clean: don't move code around within a file; move files only with `git mv`.
 - Skills are in `.claude/skills/`, subagents in `.claude/agents/`.
 - At a stage gate, or when a major slice is delivered, run the `sceptical-validator` agent (Agent tool, `subagent_type: sceptical-validator`) before asking the user for next steps. Do not run it after every lint/test pass. Iterate until PASS.
-- there is [master-plan.md](.claude/plans/master-plan.md)

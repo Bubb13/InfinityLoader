@@ -27,7 +27,7 @@ check-deps = { cmd = "bash scripts/check_linux_deps.sh build/stage", depends-on 
 cov-build = { cmd = "cmake -B build/cov -G Ninja -DCMAKE_BUILD_TYPE=Debug -DIL_COVERAGE=ON -DCMAKE_INSTALL_PREFIX=$PIXI_PROJECT_ROOT/build/cov/stage && cmake --build build/cov && rm -rf build/cov/stage && cmake --install build/cov", depends-on = ["gen-bindings"] }
 coverage = { cmd = "find build/cov -name '*.gcda' -delete; python tests/run_e2e.py build/cov/stage/EEex/loader build/cov/test; mkdir -p build/cov/report && gcovr --gcov-executable x86_64-conda-linux-gnu-gcov --root . --object-directory build/cov --filter 'Infinity[A-Za-z]*/' --filter 'Lua(Provider52|JITProvider|BindingsCore)/' --exclude '.*/(asmjit|asmtk)/' --txt build/cov/report/summary.txt --markdown build/cov/report/summary.md --html-details build/cov/report/index.html && cat build/cov/report/summary.txt", depends-on = ["cov-build"], env = { IL_E2E_OUT = "build/cov/e2e" } }
 package = { cmd = "mkdir -p dist && tar -C build/stage -czf dist/InfinityLoader-linux-x64.tar.gz EEex", depends-on = ["check-deps"] }
-# The Linux game gate (phase-4.md). GAME_DIR: the game folder; GAME_EXE: its ELF (baldursgate, baldursgateii or
+# The Linux game gate. GAME_DIR: the game folder; GAME_EXE: its ELF (baldursgate, baldursgateii or
 # icewinddale); WIN_DB: EEex's Windows InfinityLoader.db (its eeex_scripts/extra_pattern_dbs are read too).
 # Everything they write has a Linux-only name, so the Windows INI/db and EEex_scripts stay untouched.
 # The Linux bindings are not committed: CMake globs them at configure time, so configure depends on this. The script skips

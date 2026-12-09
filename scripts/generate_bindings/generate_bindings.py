@@ -611,7 +611,7 @@ class MainState:
 		self.noCustomTypes: bool = None
 		self.manualPatternHandling: bool = False
 		self.forceByteStrings: bool = False
-		self.abiItanium: bool = False # -abi=itanium: GCC/Linux output, see .claude/plans/phase-4.md
+		self.abiItanium: bool = False # -abi=itanium: GCC/Linux output
 		self.printFuncByteString: str = None
 		self.printFuncWideString: str = None
 		self.printFuncOmitNewline: bool = False

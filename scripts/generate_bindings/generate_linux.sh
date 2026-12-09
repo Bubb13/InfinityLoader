@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 core=$root/Core-Shared-Files/generate_bindings/in
 lua=$root/Core-Shared-Files/generate_bindings/in_lua
-# The generator iterates sets: other seeds drop some VariableArray<T> getReference/set bindings (phase-4.md).
+# The generator iterates sets: other seeds drop some VariableArray<T> getReference/set bindings.
 export PYTHONHASHSEED=0
 
 windows=${2:-}
