@@ -134,6 +134,10 @@ target_include_directories(LuaBindingsCore PRIVATE ${IL}/LuaBindingsCore/headers
 target_compile_definitions(LuaBindingsCore PRIVATE SHARED_MEMORY_DLL)
 target_link_libraries(LuaBindingsCore PRIVATE InfinityLoaderCommon LuaProvider52)
 
+if(NOT EXISTS ${IL}/EEex-v2.7.3.0/headers/EEex-v2.7.3.0_generated_linux/Baldur_generated.h)
+	message(FATAL_ERROR "The Linux bindings are generated, not committed: run `pixi run gen-bindings`")
+endif()
+
 set(IL_LBS ${IL}/LuaBindings-Core-Shared-Files)
 file(GLOB_RECURSE IL_SRC CONFIGURE_DEPENDS ${IL}/LuaBindings-v2.7.3.0/source/*.cpp ${IL_LBS}/source/*.cpp)
 list(FILTER IL_SRC EXCLUDE REGEX "/Generated/") # the MSVC output; Generated_linux is scripts/generate_bindings/generate_linux.sh's

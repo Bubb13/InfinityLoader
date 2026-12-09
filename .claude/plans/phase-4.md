@@ -113,7 +113,7 @@ If 1 fails (the generator isn't reproducible on Linux), stop and ask.
 
   It writes:
   - `headers/<proj>_generated_linux/{Baldur_generated.h, Baldur_lua_generated.h}`;
-  - `source/<proj>/Generated_linux/{EEexLua_generated.cpp, *_internal_pointers.cpp, *_baseclass_offsets.cpp}`.
+  - `source/<proj>/Generated_linux/{EEexLua_generated.cpp, *_internal_pointers.cpp, *_baseclass_offsets.cpp}`. They are gitignored: `pixi run gen-bindings` (run by `configure`) makes them.
 
   The outputs are committed, like Windows.
 - **pixi** `gen-bindings` = `bash scripts/generate_bindings/generate_linux.sh`.
