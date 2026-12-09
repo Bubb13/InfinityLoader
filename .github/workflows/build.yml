@@ -1,0 +1,139 @@
+# Only calls pixi tasks, so CI and local builds stay identical. Phase 5 adds Linux packaging and the release job.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2025-vs2026 # VS 2026: the vcxproj files use toolset v145
+    timeout-minutes: 30 # a normal run takes ~7 min; GitHub's default is 6 h
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run ci-prereqs # zlib/minizip for this MSVC, legacy D3DX9 headers
+      - run: pixi run package
+      - run: pixi run test
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failures
+          path: build/e2e/
+      # Not a gate: OpenCppCoverage runs everything under a debugger, which changes the crash path.
+      # Left out: third-party code, the generated LuaBindings.dll (222k lines; instrumenting it also times out the
+      # bindings scenarios), and the crash handler, which Windows never calls while a debugger is attached.
+      - name: Coverage
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Remove-Item Env:GITHUB_STEP_SUMMARY # the gating run above already wrote the results table
+          $root = (Get-Location).Path
+          & "$env:ProgramFiles\OpenCppCoverage\OpenCppCoverage.exe" --quiet --cover_children `
+            --sources $root --excluded_sources "$root\tests" --excluded_sources "$root\lib_source" `
+            --excluded_sources "$root\build" --excluded_sources "$root\InfinityLoaderDLL\asmjit" `
+            --excluded_sources "$root\InfinityLoaderDLL\asmtk" `
+            --excluded_modules LuaBindings.dll `
+            --excluded_sources "$root\InfinityLoaderUtil\source\InfinityLoaderUtil\crash_handler.cpp" `
+            --export_type cobertura:build/coverage.xml --export_type html:build/coverage `
+            -- pixi run python tests/run_e2e.py build/stage/EEex/loader build/test
+      # One copy of each module per scenario dir: name the packages by file name, so ReportGenerator merges the copies.
+      - name: Coverage summary
+        if: hashFiles('build/coverage.xml') != ''
+        continue-on-error: true
+        shell: pwsh
+        run: (Get-Content build/coverage.xml -Raw) -replace '(<package name=")[^"]*\\', '$1' | Set-Content build/coverage.xml
+      - uses: danielpalme/ReportGenerator-GitHub-Action@5.6.2
+        if: hashFiles('build/coverage.xml') != ''
+        continue-on-error: true
+        with:
+          reports: build/coverage.xml
+          targetdir: build/coverage-summary
+          reporttypes: MarkdownSummaryGithub
+      - if: hashFiles('build/coverage-summary/SummaryGithub.md') != ''
+        shell: pwsh
+        run: Get-Content build/coverage-summary/SummaryGithub.md >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('build/coverage.xml') != ''
+        with:
+          name: coverage
+          path: |
+            build/coverage/
+            build/coverage.xml
+      - name: App-local MSVC runtime for test-wine
+        shell: pwsh
+        run: |
+          $crt = Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll"
+          if (-not $crt) { throw "no MSVC runtime DLLs under VCToolsRedistDir" }
+          $crt | Copy-Item -Destination build/test/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: InfinityLoader-windows-x64
+          path: dist/*.zip
+      # Fetched by `pixi run test-wine` (tests/test_wine.sh); keep the paths in sync.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: InfinityLoader-windows-x64-test
+          path: |
+            build/stage/EEex/loader/
+            build/test/*.exe
+            build/test/*.dll
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run test # the behavioural suite, natively (CTest e2e)
+      - run: pixi run check-deps
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failures-linux
+          path: build/e2e/
+      # Not a gate, like the Windows coverage step. Processes the suite kills or that crash write no .gcda.
+      - name: Coverage
+        continue-on-error: true
+        env:
+          GITHUB_STEP_SUMMARY: "" # the gating run above already wrote the results table
+        run: pixi run coverage
+      - if: hashFiles('build/cov/report/summary.md') != ''
+        run: cat build/cov/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('build/cov/report/summary.md') != ''
+        with:
+          name: coverage-linux
+          path: build/cov/report/
+
+  # The same suite under Wine, against the windows job's binaries: what `pixi run test-wine` does locally.
+  wine:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: InfinityLoader-windows-x64-test
+          path: build/wintest
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfreetype6 libfontconfig1 libgnutls30t64
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          cache: true
+      - run: pixi run test-wine
+        env:
+          IL_WINTEST_DIR: build/wintest
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failures-wine
+          path: build/e2e/

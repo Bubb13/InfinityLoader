@@ -3,8 +3,16 @@
 #include "shared_state_types.h"
 #include "shared_state_impl.cpp"
 
+#ifdef _WIN32
 #include <dbghelp.h>
 #include <psapi.h>
+#else
+#include <cxxabi.h>
+#include <elf.h>
+#include <link.h>
+#include <sys/stat.h>
+#include <unordered_map>
+#endif
 
 /////////////////
 // SharedState //
@@ -84,6 +92,7 @@ static DWORD loadLuaLibrary(const String& iniPath, const String& luaModeStr, HMO
 	return ERROR_SUCCESS;
 }
 
+#ifdef _WIN32
 // Thread safe
 static DWORD findModuleWithPath(HANDLE process, const String& path, HMODULE& foundModule) {
 
@@ -118,6 +127,56 @@ static DWORD findModuleWithPath(HANDLE process, const String& path, HMODULE& fou
 
 	return ERROR_SUCCESS;
 }
+#else
+struct ExeImage {
+	uintptr_t bias = 0;            // Added to ELF addresses
+	uintptr_t base = 0;            // Lowest mapped page, what dladdr() reports as dli_fbase
+	const char* file = nullptr;    // /proc/self/exe, mapped read-only for the process lifetime
+	const Elf64_Shdr* sections = nullptr;
+	int sectionCount = 0;
+};
+
+// Thread safe
+static const ExeImage& exeImage() {
+	static const ExeImage image = [] {
+		ExeImage out;
+		dl_iterate_phdr([](dl_phdr_info* info, size_t, void* data) {
+			ExeImage& out = *static_cast<ExeImage*>(data);
+			out.bias = info->dlpi_addr;
+			out.base = UINTPTR_MAX;
+			for (int i = 0; i < info->dlpi_phnum; ++i) {
+				if (info->dlpi_phdr[i].p_type == PT_LOAD) {
+					out.base = std::min(out.base, info->dlpi_addr + (info->dlpi_phdr[i].p_vaddr & ~uintptr_t(getpagesize() - 1)));
+				}
+			}
+			return 1; // The first entry is the executable
+		}, &out);
+
+		const int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+		struct stat st;
+		if (fd != -1 && fstat(fd, &st) == 0 && size_t(st.st_size) >= sizeof(Elf64_Ehdr)) {
+			void* mapped = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+			const Elf64_Ehdr* header = static_cast<const Elf64_Ehdr*>(mapped);
+			if (mapped != MAP_FAILED && memcmp(header->e_ident, ELFMAG, SELFMAG) == 0
+				&& header->e_shoff + uint64_t(header->e_shnum) * sizeof(Elf64_Shdr) <= uint64_t(st.st_size))
+			{
+				out.file = static_cast<const char*>(mapped);
+				out.sections = reinterpret_cast<const Elf64_Shdr*>(out.file + header->e_shoff);
+				out.sectionCount = header->e_shstrndx < header->e_shnum ? header->e_shnum : 0;
+			}
+		}
+		if (fd != -1) close(fd);
+		return out;
+	}();
+	return image;
+}
+
+// Thread safe; Linux has one executable, so the path isn't checked
+static DWORD findModuleWithPath(HANDLE, const String&, HMODULE& foundModule) {
+	foundModule = reinterpret_cast<HMODULE>(exeImage().base);
+	return ERROR_SUCCESS;
+}
+#endif
 
 // !NOT! thread safe
 EXPORT DWORD SharedState::InitState() {
@@ -161,8 +220,12 @@ EXPORT DWORD SharedState::InitState() {
 	HMODULE foundModule;
 	TryRetErr( findModuleWithPath(GetCurrentProcess(), paths.exePath, foundModule) )
 
+#ifdef _WIN32
 	IMAGE_NT_HEADERS* pNtHdr = ImageNtHeader(foundModule);
 	state.imageBase = pNtHdr->OptionalHeader.ImageBase;
+#else
+	state.imageBase = reinterpret_cast<uintptr_t>(foundModule);
+#endif
 
 	// Init .text segment info
 	TryRetErr( LoadSegmentInfo(".text") )
@@ -526,6 +589,7 @@ EXPORT void SharedState::SetSinglePatternValue(PatternValueHandle valueHandle, v
 	SetSinglePatternValue(valueHandle, reinterpret_cast<uintptr_t>(value));
 }
 
+#ifdef _WIN32
 // Thread safe
 static bool findSectionInfo(HMODULE module, const char* sectionName, SectionInfo& sectionInfo) {
 
@@ -547,6 +611,82 @@ static bool findSectionInfo(HMODULE module, const char* sectionName, SectionInfo
 
 	return false;
 }
+#else
+// Thread safe
+static bool findSectionInfo(HMODULE, const char* sectionName, SectionInfo& sectionInfo) {
+
+	const ExeImage& image = exeImage();
+	if (image.sectionCount == 0) {
+		return false;
+	}
+	const char *const names = image.file + image.sections[reinterpret_cast<const Elf64_Ehdr*>(image.file)->e_shstrndx].sh_offset;
+
+	for (int i = 0; i < image.sectionCount; ++i) {
+		const Elf64_Shdr& section = image.sections[i];
+		if (section.sh_addr != 0 && strcmp(names + section.sh_name, sectionName) == 0) {
+			snprintf(sectionInfo.SectionName, sizeof(sectionInfo.SectionName), "%s", sectionName); // ELF names can exceed 8
+			sectionInfo.SectionPointer = reinterpret_cast<void*>(image.bias + section.sh_addr);
+			sectionInfo.SectionSize = section.sh_size;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+// Thread safe
+EXPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut) {
+
+	static const std::unordered_map<std::string, uintptr_t> symbols = [] {
+		std::unordered_map<std::string, uintptr_t> out;
+		// A name with two addresses maps to 0: ambiguous (e.g. the D0 deleting and D1 complete destructor demangle alike)
+		const auto add = [&](const char* symbolName, uintptr_t address) {
+			if (const auto [itr, added] = out.emplace(symbolName, address); !added && itr->second != address) {
+				itr->second = 0;
+			}
+		};
+		const ExeImage& image = exeImage();
+		for (int i = 0; i < image.sectionCount; ++i) {
+			const Elf64_Shdr& table = image.sections[i];
+			if (table.sh_type != SHT_SYMTAB || table.sh_link >= uint32_t(image.sectionCount)) {
+				continue;
+			}
+			const char *const strings = image.file + image.sections[table.sh_link].sh_offset;
+			const Elf64_Sym *const begin = reinterpret_cast<const Elf64_Sym*>(image.file + table.sh_offset);
+			for (const Elf64_Sym* symbol = begin; symbol != begin + table.sh_size / sizeof(Elf64_Sym); ++symbol) {
+				const int type = ELF64_ST_TYPE(symbol->st_info);
+				if ((type != STT_FUNC && type != STT_OBJECT) || symbol->st_shndx == SHN_UNDEF) {
+					continue;
+				}
+				const char *const rawName = strings + symbol->st_name; // shortcut: a stripped game has no .symtab, only dlsym() exports
+				const uintptr_t address = image.bias + symbol->st_value;
+				add(rawName, address);
+				int status;
+				if (char *const demangled = abi::__cxa_demangle(rawName, nullptr, nullptr, &status)) {
+					add(demangled, address);
+					free(demangled);
+				}
+			}
+		}
+		return out;
+	}();
+
+	if (auto itr = symbols.find(name); itr != symbols.end()) {
+		if (itr->second == 0) {
+			FPrint("[!][InfinityLoaderCommon.dll] FindExeSymbol() - \"%s\" names more than one address; use the mangled name\n", name);
+			return -1;
+		}
+		addressOut = itr->second;
+		return ERROR_SUCCESS;
+	}
+	// Undefined in the executable (imported, e.g. malloc) or stripped
+	if (void *const address = dlsym(RTLD_DEFAULT, name)) {
+		addressOut = reinterpret_cast<uintptr_t>(address);
+		return ERROR_SUCCESS;
+	}
+	return -1;
+}
+#endif
 
 // Thread safe
 EXPORT uintptr_t SharedState::ImageBase() {

@@ -1,0 +1,2 @@
+target = "il_target_lua52" # the db gets one Hardcoded_lua* section per il_lua52_funcs.h entry
+stage_dirs = ["Lua52"]

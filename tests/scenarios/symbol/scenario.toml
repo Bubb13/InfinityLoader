@@ -1,0 +1,2 @@
+runs = 2 # run 2 can only pass through the cache, at a new base (see check.py)
+skip = ["windows", "wine"] # Symbol= is Linux only: the Windows games have no symbol table

@@ -51,7 +51,7 @@ union Value
 	void* p;
 	int b;
 	int (__fastcall *f)(lua_State*);
-	long double n;
+	double n; // lua_Number: MSVC's long double is a double, GCC's is 16 bytes
 };
 
 struct Table
@@ -105,7 +105,7 @@ struct LocVar
 
 union L_Umaxalign
 {
-	long double u;
+	double u;
 	void* s;
 	int l;
 };
@@ -259,7 +259,11 @@ union Closure
 struct lua_longjmp
 {
 	lua_longjmp* previous;
+#ifdef _WIN32
 	_SETJMP_FLOAT128 b[16];
+#else
+	jmp_buf b;
+#endif
 	volatile int status;
 };
 
@@ -303,7 +307,7 @@ struct global_State
 	int gcstepmul;
 	int (__fastcall *panic)(lua_State*);
 	lua_State* mainthread;
-	const long double* version;
+	const double* version;
 	TString* memerrmsg;
 	TString* tmname[17];
 	Table* mt[9];
@@ -347,3 +351,5 @@ union GCObject
 	UpVal uv;
 	lua_State th;
 };
+
+static_assert(sizeof(lua_TValue) == 16, "Lua 5.2 x64 TValue; a 16-byte long double breaks every stack index");

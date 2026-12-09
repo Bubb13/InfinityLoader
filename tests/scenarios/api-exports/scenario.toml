@@ -1,0 +1,2 @@
+# newLuaState on the main thread: InitLuaState refuses a second state for the thread, and says so.
+allow_log = ['InitLuaState\(\) more than once for thread']

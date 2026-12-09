@@ -18,6 +18,7 @@ DWORD SharedStateMappedMemory::Create(HANDLE& mappedMemoryHandleOut, SharedState
 		[&]() -> SharedStateMappedMemoryData* {
 
 			constexpr std::size_t sharedMemSize = sizeof(SharedStateMappedMemoryData);
+#ifdef _WIN32
 			HANDLE mappedHandle = CreateFileMapping(
 				INVALID_HANDLE_VALUE,
 				0,                    // Default security
@@ -52,11 +53,37 @@ DWORD SharedStateMappedMemory::Create(HANDLE& mappedMemoryHandleOut, SharedState
 				FPrint("[!][InfinityLoaderCommon.dll] SharedStateMappedMemory::Create() - MapViewOfFile() failed (%d)\n", lastError);
 				return nullptr;
 			}
+#else
+			// No MFD_CLOEXEC: the game inherits the fd across exec() and maps it in CreateFromHandle()
+			const int fd = memfd_create("InfinityLoader", 0);
+
+			if (fd == -1 || ftruncate(fd, sharedMemSize) == -1) {
+				lastError = GetLastError();
+				FPrint("[!][InfinityLoaderCommon.dll] SharedStateMappedMemory::Create() - memfd_create() failed (%d)\n", lastError);
+				if (fd != -1) close(fd);
+				return nullptr;
+			}
+
+			mappedMemoryHandleOut = reinterpret_cast<HANDLE>(static_cast<intptr_t>(fd));
+			void *const mapped = mmap(nullptr, sharedMemSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0); // ftruncate() zero-fills
+
+			if (mapped == MAP_FAILED) {
+				lastError = GetLastError();
+				FPrint("[!][InfinityLoaderCommon.dll] SharedStateMappedMemory::Create() - mmap() failed (%d)\n", lastError);
+				return nullptr;
+			}
+
+			SharedStateMappedMemoryData *const mappedMemory = reinterpret_cast<SharedStateMappedMemoryData*>(mapped);
+#endif
 
 			return mappedMemory;
 		},
 		[&](SharedStateMappedMemoryData* data) {
+#ifdef _WIN32
 			UnmapViewOfFile(data);
+#else
+			munmap(data, sizeof(SharedStateMappedMemoryData));
+#endif
 		},
 		OpaqueObject::AllocMode::NOW
 	};
@@ -76,6 +103,7 @@ DWORD SharedStateMappedMemory::CreateFromHandle(HANDLE mappedMemoryHandle, Share
 
 		[&]() -> SharedStateMappedMemoryData* {
 
+#ifdef _WIN32
 			SharedStateMappedMemoryData *const mappedMemory = reinterpret_cast<SharedStateMappedMemoryData*>(
 				MapViewOfFile(mappedMemoryHandle,
 					FILE_MAP_ALL_ACCESS,
@@ -90,11 +118,28 @@ DWORD SharedStateMappedMemory::CreateFromHandle(HANDLE mappedMemoryHandle, Share
 				MessageBoxFormatA("InfinityLoaderCommon.dll", MB_ICONERROR, "[!] SharedStateMappedMemory::CreateFromHandle() - MapViewOfFile() failed (%d)", lastError);
 				return nullptr;
 			}
+#else
+			const int fd = static_cast<int>(reinterpret_cast<intptr_t>(mappedMemoryHandle));
+			void *const mapped = mmap(nullptr, sizeof(SharedStateMappedMemoryData), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+
+			if (mapped == MAP_FAILED) {
+				lastError = GetLastError();
+				MessageBoxFormatA("InfinityLoaderCommon.dll", MB_ICONERROR, "[!] SharedStateMappedMemory::CreateFromHandle() - mmap() failed (%d)", lastError);
+				return nullptr;
+			}
+
+			fcntl(fd, F_SETFD, FD_CLOEXEC); // The game's own children don't need it
+			SharedStateMappedMemoryData *const mappedMemory = reinterpret_cast<SharedStateMappedMemoryData*>(mapped);
+#endif
 
 			return mappedMemory;
 		},
 		[&](SharedStateMappedMemoryData* data) {
+#ifdef _WIN32
 			UnmapViewOfFile(data);
+#else
+			munmap(data, sizeof(SharedStateMappedMemoryData));
+#endif
 		},
 		OpaqueObject::AllocMode::NOW
 	};

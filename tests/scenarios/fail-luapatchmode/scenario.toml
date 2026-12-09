@@ -1,0 +1,5 @@
+# DLL-side: logged, then the DLL waits for a key. Under Wine the DLL's log lines never arrive.
+result = false
+until = ['log:LuaPatchMode must be either']
+timeout = 30
+skip = ["wine"]

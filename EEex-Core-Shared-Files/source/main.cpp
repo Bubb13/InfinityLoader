@@ -2,6 +2,12 @@
 #include "Baldur_generated.h"
 #include "EEex.h"
 #include "EEexLua_generated.h"
+
+#ifdef _WIN32
+#define BINDINGS_EXPORT // the .def file exports them
+#else
+#define BINDINGS_EXPORT extern "C" EXPORT // InfinityLoaderDLL dlsym()s them by name
+#endif
 #include "profiler.hpp"
 
 static void exportPattern(const String& name, void* value) {
@@ -15,7 +21,14 @@ static void exportPattern(const String& name, void* value) {
 	sharedState().SetSinglePatternValue(handle, value);
 }
 
-// Ugly hack to get a member-function pointer
+// GCC, unlike MSVC, does not convert function pointers to void* implicitly
+template<typename R, typename... Args>
+static void exportPattern(const String& name, R(*value)(Args...)) {
+	exportPattern(name, reinterpret_cast<void*>(value));
+}
+
+// Ugly hack to get a member-function pointer. Itanium member pointers are {ptr, adj}: the first 8 bytes are the
+// code address only for non-virtual members, which all of these are.
 template<typename T>
 static constexpr void* getMemberPtr(T func) {
 	return reinterpret_cast<void*&>(func);
@@ -73,7 +86,9 @@ static void exportPatterns() {
 	exportPattern(TEXT("EEex::Override_bsearchrange"), EEex::Override_bsearchrange);
 	exportPattern(TEXT("EEex::Override_CGameEffect_CheckSave"), EEex::Override_CGameEffect_CheckSave);
 	exportPattern(TEXT("EEex::Override_chWriteInifile"), EEex::Override_chWriteInifile);
+#ifdef _WIN32
 	exportPattern(TEXT("EEex::Override_crashHandler"), EEex::Override_crashHandler);
+#endif
 	exportPattern(TEXT("EEex::Override_DrawReadPixels"), EEex::Override_DrawReadPixels);
 	exportPattern(TEXT("EEex::Override_fontGetGlyphIndex"), EEex::Override_fontGetGlyphIndex);
 	exportPattern(TEXT("EEex::Override_fontWrap"), EEex::Override_fontWrap);
@@ -256,7 +271,7 @@ static void exportPatterns() {
 	exportPattern(TEXT("Profiler_Trace"), Profiler_Trace);
 }
 
-void __stdcall InitBindings(SharedState argSharedState) {
+BINDINGS_EXPORT void __stdcall InitBindings(SharedState argSharedState) {
 
 	sharedState() = argSharedState;
 	InitBindingsInternal();
@@ -265,7 +280,7 @@ void __stdcall InitBindings(SharedState argSharedState) {
 	exportPatterns();
 }
 
-void __stdcall OpenBindings() {
+BINDINGS_EXPORT void __stdcall OpenBindings() {
 
 	InitLuaBindingsCommon(sharedState());
 

@@ -1,0 +1,2 @@
+target = "il_target_lua52"
+stage_dirs = ["LuaJIT"]

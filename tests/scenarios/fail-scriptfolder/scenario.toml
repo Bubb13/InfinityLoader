@@ -1,0 +1,4 @@
+result = false
+until = ['log:ScriptFolder must be defined']
+timeout = 30
+skip = ["wine"]

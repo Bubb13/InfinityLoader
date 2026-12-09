@@ -1,0 +1,17 @@
+// Linux (Itanium/SysV) additions to manual_types.txt; fixup_linux.py points the MSVC-shaped originals at these.
+
+struct CInfinity
+{
+	$nobinding $pattern_name(ScreenToViewport) CPoint ScreenToViewport_SysV(CPoint* pScreen);
+	$nobinding $pattern_name(ScreenToWorld) CPoint ScreenToWorld_SysV(CPoint* pScreen);
+};
+
+struct CSearchBitmap
+{
+	$nobinding $pattern_name(GetNearestOpenSquare) CPoint GetNearestOpenSquare_SysV(CPoint cPoint, byte* terrainTable, byte snapshotPersonalSpace, short facing);
+};
+
+struct CAIScriptFile
+{
+	$nobinding $pattern_name(ParseObjectType) static CAIObjectType* ParseObjectType_SysV(CAIObjectType* result, CAIScriptFile* pThis, CString* input);
+};

@@ -62,8 +62,8 @@ IMPORT void tolua_usertype(lua_State* L, const char* type);
 // Pointers //
 //////////////
 
-IMPORT type_free p_free;
-IMPORT type_malloc p_malloc;
+EXTERN_IMPORT type_free p_free; // extern: on Linux IMPORT alone would define it in every TU
+EXTERN_IMPORT type_malloc p_malloc;
 
 /////////////
 // Special //

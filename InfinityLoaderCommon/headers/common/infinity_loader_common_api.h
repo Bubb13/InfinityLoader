@@ -112,6 +112,11 @@ IMPORT DWORD InitPaths(String& dbPath, String& exePath, String& exeName,
 
 IMPORT DWORD AllocateNear(uintptr_t address, size_t size, uintptr_t& allocatedOut);
 
+#ifndef _WIN32
+// Resolves a symbol of the main executable from its .symtab (raw or demangled name), else through dlsym()
+IMPORT DWORD FindExeSymbol(const char* name, uintptr_t& addressOut);
+#endif
+
 ////////////////////////
 // String Conversions //
 ////////////////////////

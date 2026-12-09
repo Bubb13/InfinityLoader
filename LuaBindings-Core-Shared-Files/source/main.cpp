@@ -2,6 +2,12 @@
 #include "Baldur_generated.h"
 #include "EEexLua_generated.h"
 
+#ifdef _WIN32
+#define BINDINGS_EXPORT // the .def file exports them
+#else
+#define BINDINGS_EXPORT extern "C" EXPORT // InfinityLoaderDLL dlsym()s them by name
+#endif
+
 static void exportPattern(const String& name, void* value) {
 
 	PatternValueHandle handle;
@@ -13,7 +19,8 @@ static void exportPattern(const String& name, void* value) {
 	sharedState().SetSinglePatternValue(handle, value);
 }
 
-// Ugly hack to get a member-function pointer
+// Ugly hack to get a member-function pointer. Itanium member pointers are {ptr, adj}: the first 8 bytes are the
+// code address only for non-virtual members, which all of these are.
 template<typename T>
 static constexpr void* getMemberPtr(T func) {
 	return reinterpret_cast<void*&>(func);
@@ -23,13 +30,13 @@ static void exportPatterns() {
 	exportPattern(TEXT("CGameSprite::MakeLocal"), getMemberPtr(&CGameSprite::MakeLocal));
 }
 
-void __stdcall InitBindings(SharedState argSharedState) {
+BINDINGS_EXPORT void __stdcall InitBindings(SharedState argSharedState) {
 	sharedState() = argSharedState;
 	InitBindingsInternal();
 	exportPatterns();
 }
 
-void __stdcall OpenBindings() {
+BINDINGS_EXPORT void __stdcall OpenBindings() {
 
 	InitLuaBindingsCommon(sharedState());
 

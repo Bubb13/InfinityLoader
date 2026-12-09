@@ -1,0 +1,2 @@
+# callback_errors_are_contained raises in each callback on purpose.
+allow_log = ['RunWithStack\(\) - .*il_stack_error', 'RunWithString\(\) - .*il_string_error', 'IterateRegex\(\) - .*il_regex_error']

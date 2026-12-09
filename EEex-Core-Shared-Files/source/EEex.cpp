@@ -1,11 +1,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <optional>
 #include <sstream>
 #include <unordered_set>
 
+#ifdef _WIN32
 #include <mbstring.h>
+#endif
 
 #include "Baldur_generated.h"
 #include "EEex.h"
@@ -254,6 +257,11 @@ void removeCachedEffect(CDerivedStats& stats, std::vector<CGameEffect*> ExStatDa
 //-----------------------------//
 //          Math Util          //
 //-----------------------------//
+
+#ifndef _WIN32
+using std::max; // windows.h's macros on Windows
+using std::min;
+#endif
 
 template<typename NumType>
 NumType clamp(NumType num, NumType minVal, NumType maxVal) {
@@ -3720,9 +3728,11 @@ void __cdecl EEex::Override_chWriteInifile() {
 	*p_optionsHaveChanged = 0;
 }
 
+#ifdef _WIN32
 void __cdecl EEex::Override_crashHandler(EXCEPTION_POINTERS* pExceptionPointers) {
 	DumpCrashInfo(pExceptionPointers);
 }
+#endif
 
 int __cdecl EEex::Override_fontWrap(
 	char* text,
@@ -5034,7 +5044,11 @@ void EEex::Sprite_Hook_OnBeforeEffectListMarshalled(CGameSprite* pSprite) {
 		if (pEffect->m_effectId == 187 && strncmp(pEffect->m_scriptName.data, "EEEX_UUID", 32) == 0) {
 			pEffectList->RemoveAt(pNode);
 			pEffect->virtual_OnRemove(pSprite);
+#ifdef _WIN32
 			pEffect->virtual_Destruct(1);
+#else
+			pEffect->virtual_DeletingDestruct(); // Itanium's D0 slot
+#endif
 		}
 
 		pNode = pNext;

@@ -1,0 +1,7 @@
+dofile("il_check.lua")
+check("override_wins", function() end)
+check("do_file_falls_back", function()
+	EEex_DoFile("il_base_only")
+	assert(il_base_only_ran == true)
+end)
+done()

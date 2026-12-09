@@ -6,7 +6,9 @@
 
 #include "dll_api.h"
 
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 #ifdef INFINITY_LOADER_COMMON_EXPORT
 #define INFINITY_LOADER_COMMON_API EXPORT
@@ -46,6 +48,19 @@ typedef std::wifstream IFStream;
 #define fputsT fputws
 #define toLowerT towlower
 #define fopenT _wfopen
+#endif
+
+#ifdef _WIN32
+#define PATH_SEP TEXT("\\")
+#define PATH_SEP_A "\\"
+#define IL_INI_NAME TEXT("InfinityLoader.ini")
+#define IL_DB_NAME TEXT("InfinityLoader.db")
+#else
+#define PATH_SEP "/"
+#define PATH_SEP_A "/"
+// Own names: on a case-insensitive game partition the Windows files would feed the ELF Windows patterns.
+#define IL_INI_NAME "InfinityLoaderLinux.ini"
+#define IL_DB_NAME "InfinityLoaderLinux.db"
 #endif
 
 #define Print(str) FilePrint(stdout, str)
